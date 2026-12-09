@@ -81,6 +81,14 @@ jobs:
             exit 1
           fi
 
+      - name: Vérifier CUDA dans torch
+        # nvidia-smi peut voir la carte alors que torch ne l'utilise pas (bibliothèques compat de l'image).
+        run: |
+          if ! docker exec defect-inspector-api python -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)"; then
+            echo "::error::torch.cuda.is_available() est False dans defect-inspector-api"
+            exit 1
+          fi
+
       - name: Nettoyer les anciennes images
         if: always()
         run: docker image prune -f

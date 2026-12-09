@@ -28,6 +28,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libgl1 libglib2.0-0 python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
+# Les bibliothèques de compatibilité ascendante de l'image (cuda*/compat) masquent celles du
+# pilote hôte quand il est plus récent : torch.cuda.is_available() renvoie alors False. Les retirer
+# laisse le pilote monté par le NVIDIA Container Toolkit. En base (root) : vaut pour dev et prod.
+RUN rm -rf /usr/local/cuda*/compat && ldconfig
+
 # uv via PyPI (version vérifiée) : évite de dépendre de ghcr.io
 RUN pip3 install --no-cache-dir uv==0.13.13
 
