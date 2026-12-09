@@ -17,3 +17,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `app/app.py` assemble ; un fichier par onglet dans `app/tabs/` ; `app/common.py` : rendu d'images et erreurs.
 - L'UI ne passe que par le registre et `Result`. `gradio app/app.py` ne marche pas (collision de nom `app`) : utiliser `dev.py`.
 - Docker : stages `base` (CUDA 12.6 + torch 2.14.1+cu126 via uv), `dev`, `prod`. Prod sans port publié, réseau externe `caddy`.
+
+## Documentation
+
+Générée par Doxygen depuis `src/inspector/` et `app/`, page d'accueil `docs/mainpage.md` (voir `Doxyfile`).
+
+- En local : `doxygen Doxyfile`, puis ouvrir `docs/html/index.html` (`docs/html/` est ignoré par git). Graphviz (`dot`)
+  est nécessaire pour les diagrammes de classes.
+- CI : `.github/workflows/docs.yml` génère et déploie sur GitHub Pages à chaque push sur `main` touchant `src/`, `app/`,
+  `docs/`, `Doxyfile` ou le workflow ; lancement manuel possible. Les avertissements Doxygen apparaissent en annotation
+  `::warning::` sans faire échouer le job. Le dépôt doit avoir Settings > Pages > Source = "GitHub Actions".
+- `HIDE_UNDOC_MEMBERS = YES` : une fonction, classe ou module sans docstring n'apparaît pas. Documenter tout nouvel
+  élément public et vérifier les avertissements du workflow.
+- Style : une docstring `"""..."""` simple est affichée telle quelle. Pour une doc formatée, commencer par `"""!` et
+  utiliser `@param`, `@return`, `@throws`. Documenter les attributs avec un commentaire `##` sur la ligne au-dessus.
+- En ajoutant un module ou en changeant l'architecture, mettre à jour `docs/mainpage.md` en même temps que ce fichier.

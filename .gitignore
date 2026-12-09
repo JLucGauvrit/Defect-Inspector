@@ -5,3 +5,6 @@ __pycache__/
 venv/
 .pytest_cache/
 .ruff_cache/
+
+# Documentation générée par Doxygen (publiée par .github/workflows/docs.yml)
+docs/html/
