@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+
+# Documentation générée par Doxygen (publiée par .github/workflows/docs.yml)
+docs/html/
