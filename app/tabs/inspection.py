@@ -1,0 +1,112 @@
+"""Onglet Inspection : une image, un modèle, un verdict."""
+from __future__ import annotations
+
+import gradio as gr
+
+from app.common import (EXAMPLES_DIR, MVTEC_CATEGORIES, clamp01, draw_boxes, ensure_rgb,
+                        mask_image, overlay, user_error)
+from inspector.core.registry import available
+from inspector.core.result import Result
+from inspector.pipeline.graph import infer
+
+VIEWS = ["Image", "Heatmap", "Masque"]
+
+
+def _view(state: dict | None, view: str, threshold: float):
+    """Image à afficher pour la vue choisie, sans relancer le modèle."""
+    if not state:
+        return None
+    image, res = state["image"], state["result"]
+    if view == "Heatmap":
+        if res.heatmap is None and not res.boxes:
+            gr.Warning("Ce modèle ne fournit ni heatmap ni boîtes.")
+            return image
+        return overlay(image, res)
+    if view == "Masque":
+        m = mask_image(image, res, threshold)
+        if m is None:
+            gr.Warning("Ce modèle ne fournit pas de localisation : pas de masque.")
+            return image
+        return m
+    return draw_boxes(image, res.boxes) if res.boxes else image
+
+
+def _verdict(res: Result | None, threshold: float):
+    if res is None:
+        return None, "", "", ""
+    s = clamp01(res.score)
+    label = {"Défaut": s, "OK": 1 - s}
+    return label, f"{res.score:.3f}", f"{res.latency_ms:.0f} ms", res.model_name
+
+
+def _details(res: Result | None, threshold: float, image) -> dict:
+    if res is None:
+        return {}
+    return {
+        "score_anomalie": res.score,
+        "seuil": threshold,
+        "defaut_au_seuil_courant": res.score >= threshold,
+        "defaut_au_seuil_du_modele": res.is_defect,
+        "latence_ms": res.latency_ms,
+        "modele": res.model_name,
+        "taille_image": list(image.shape[:2]) if image is not None else None,
+        "heatmap": None if res.heatmap is None else list(res.heatmap.shape),
+        "nb_boites": len(res.boxes),
+        "note": "Le score est un score d'anomalie normalisé, pas une probabilité calibrée.",
+    }
+
+
+def build() -> None:
+    models = available()
+    with gr.Row():
+        with gr.Column():
+            image = gr.Image(label="Image à inspecter", type="numpy", sources=["upload", "clipboard"])
+            category = gr.Dropdown(MVTEC_CATEGORIES, value=MVTEC_CATEGORIES[0], label="Catégorie MVTec")
+            model = gr.Dropdown(models, value=models[0] if models else None, label="Modèle")
+            threshold = gr.Slider(0, 1, value=0.5, step=0.01, label="Seuil de décision")
+            with gr.Row():
+                clear = gr.Button("Effacer")
+                run = gr.Button("Analyser", variant="primary")
+            files = sorted(p for p in EXAMPLES_DIR.glob("*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
+            if files:
+                gr.Examples([[str(p)] for p in files], inputs=[image], label="Exemples")
+        with gr.Column():
+            out_img = gr.Image(label="Résultat", interactive=False)
+            view = gr.Radio(VIEWS, value="Image", label="Affichage")
+            verdict = gr.Label(label="Verdict", num_top_classes=2)
+            with gr.Row():
+                score = gr.Textbox(label="Score d'anomalie", interactive=False)
+                latency = gr.Textbox(label="Latence", interactive=False)
+                used = gr.Textbox(label="Modèle utilisé", interactive=False)
+            with gr.Accordion("Détails techniques", open=False):
+                details = gr.JSON(label="Détails")
+    state = gr.State(None)
+
+    def analyze(img, cat, name, thr, v):
+        img = ensure_rgb(img)
+        if not name:
+            raise gr.Error("Aucun modèle disponible dans le registre.", print_exception=False)
+        try:
+            res = infer(name, img, cat)
+        except gr.Error:
+            raise
+        except Exception as exc:
+            raise user_error(f"Analyse avec {name}", exc) from exc
+        st = {"image": img, "result": res}
+        return (_view(st, v, thr), *_verdict(res, thr), _details(res, thr, img), st)
+
+    def refresh(st, thr, v):
+        """Seuil ou affichage modifié : recalcul à partir du dernier Result, sans modèle."""
+        if not st:
+            return tuple(gr.skip() for _ in range(6))
+        return (_view(st, v, thr), *_verdict(st["result"], thr),
+                _details(st["result"], thr, st["image"]))
+
+    def reset():
+        return None, None, None, "", "", "", {}, None, "Image"
+
+    outs = [out_img, verdict, score, latency, used, details]
+    run.click(analyze, [image, category, model, threshold, view], outs + [state])
+    threshold.change(refresh, [state, threshold, view], [*outs])
+    view.change(refresh, [state, threshold, view], [*outs])
+    clear.click(reset, None, [image, out_img, verdict, score, latency, used, details, state, view])

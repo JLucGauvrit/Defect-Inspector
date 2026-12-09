@@ -1,0 +1,49 @@
+# Prod sur le homelab. Aucun port publié : le reverse proxy Caddy joint le
+# conteneur par le réseau Docker externe `caddy`.
+#   docker network create caddy      (une seule fois, si absent)
+#   docker compose -f compose.prod.yml up -d --build
+name: defect-inspector
+
+services:
+  inspector:
+    build:
+      context: .
+      target: prod
+    image: defect-inspector:prod
+    container_name: defect-inspector
+    restart: unless-stopped
+    environment:
+      INSPECTOR_FAKE: "0"
+      CUDA_DEVICE_ORDER: PCI_BUS_ID
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_UUID:?GPU_UUID manquant dans .env (nvidia-smi -L)}"]
+              capabilities: [gpu]
+    mem_limit: ${MEM_LIMIT:-6g}
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - weights:/data/weights
+      - hf-cache:/data/hf
+    networks:
+      - caddy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  caddy:
+    external: true
+
+volumes:
+  weights:
+  hf-cache:
