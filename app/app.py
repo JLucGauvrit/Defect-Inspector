@@ -1,0 +1,38 @@
+"""Assemblage de l'UI : en-tête et onglets. Lancement : python -m app.app"""
+from __future__ import annotations
+
+import logging
+
+import gradio as gr
+
+from app import bootstrap
+from app.common import GITHUB_URL, HF_URL
+from app.tabs import benchmark, comparison, inspection, pipeline
+
+logging.basicConfig(level=logging.INFO)
+bootstrap.setup()
+
+
+def build_demo() -> gr.Blocks:
+    with gr.Blocks(title="Defect Inspector") as demo:
+        gr.Markdown(
+            "# Defect Inspector\n"
+            "Détection de défauts industriels : 4 approches comparées sur MVTec AD  \n"
+            f"[GitHub]({GITHUB_URL}) · [Hugging Face Hub]({HF_URL})"
+        )
+        with gr.Tab("Inspection"):
+            inspection.build()
+        with gr.Tab("Comparaison"):
+            comparison.build()
+        with gr.Tab("Benchmark"):
+            benchmark.build(demo)
+        with gr.Tab("Pipeline"):
+            pipeline.build(demo)
+    demo.queue(default_concurrency_limit=1)
+    return demo
+
+
+demo = build_demo()
+
+if __name__ == "__main__":
+    demo.launch(server_name="0.0.0.0", server_port=7860)

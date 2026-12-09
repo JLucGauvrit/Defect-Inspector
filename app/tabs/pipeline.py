@@ -1,0 +1,95 @@
+"""Onglet Pipeline : graphe configurable, exporté en JSON et exécuté par inspector.pipeline.graph.
+
+L'éditeur de nœuds `gradio_workflowbuilder` n'est pas utilisé : voir `_editor_status`.
+La version de secours est une liste d'étapes configurables.
+"""
+from __future__ import annotations
+
+import json
+import tempfile
+from importlib import metadata
+from pathlib import Path
+
+import gradio as gr
+
+from app.common import MVTEC_CATEGORIES, ensure_rgb, overlay, user_error
+from inspector.core.registry import available
+from inspector.pipeline import graph as g
+
+NONE = "Aucun"
+
+
+def _editor_status() -> str:
+    """Explique pourquoi l'éditeur de nœuds n'est pas utilisé, selon l'environnement réel."""
+    try:
+        gr_ver = metadata.version("gradio")
+    except metadata.PackageNotFoundError:
+        gr_ver = "?"
+    try:
+        wb = metadata.version("gradio_workflowbuilder")
+    except metadata.PackageNotFoundError:
+        wb = None
+    reasons = []
+    if wb is None:
+        reasons.append("`gradio_workflowbuilder` n'est pas installé")
+    elif int(gr_ver.split(".")[0]) >= 6:
+        reasons.append(f"`gradio_workflowbuilder` {wb} exige gradio<6 (installé : {gr_ver})")
+    reasons.append("sa palette de nœuds est orientée agents LLM (aucun nœud détecteur)")
+    return "Éditeur de nœuds non utilisé : " + ", ".join(reasons) + ". Version de secours ci-dessous."
+
+
+def _export(detector, threshold, use_clf, classifier, output) -> dict:
+    return g.linear_graph(detector, threshold, classifier if use_clf and classifier != NONE else None,
+                          output)
+
+
+def build(demo: gr.Blocks) -> None:
+    models = available()
+    gr.Markdown(_editor_status())
+    with gr.Row():
+        with gr.Column():
+            detector = gr.Dropdown(models, value=models[0] if models else None, label="1. Détecteur")
+            threshold = gr.Slider(0, 1, value=0.5, step=0.01, label="2. Seuil")
+            use_clf = gr.Checkbox(label="3. Classifieur si KO (seconde étape de confirmation)")
+            classifier = gr.Dropdown([NONE] + models, value=NONE, label="Modèle du classifieur")
+            output = gr.Radio(list(g.OUTPUT_MODES), value="verdict", label="4. Sortie")
+            graph_json = gr.JSON(label="Graphe (JSON)")
+            download = gr.DownloadButton("Télécharger le JSON", value=None)
+        with gr.Column():
+            image = gr.Image(label="Image de test", type="numpy", sources=["upload", "clipboard"])
+            category = gr.Dropdown(MVTEC_CATEGORIES, value=MVTEC_CATEGORIES[0], label="Catégorie MVTec")
+            run = gr.Button("Exécuter le pipeline", variant="primary")
+            out_img = gr.Image(label="Résultat", interactive=False)
+            verdict = gr.Label(label="Verdict final", num_top_classes=2)
+            trace = gr.JSON(label="Étapes exécutées")
+
+    def refresh(det, thr, clf_on, clf, out):
+        graph = _export(det, thr, clf_on, clf, out)
+        path = Path(tempfile.mkdtemp()) / "pipeline.json"
+        path.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+        return graph, gr.DownloadButton(value=str(path))
+
+    cfg = [detector, threshold, use_clf, classifier, output]
+    for c in cfg:
+        c.change(refresh, cfg, [graph_json, download])
+
+    demo.load(refresh, cfg, [graph_json, download])
+
+    def execute(img, cat, det, thr, clf_on, clf, out):
+        img = ensure_rgb(img)
+        if not det:
+            raise gr.Error("Aucun modèle disponible dans le registre.", print_exception=False)
+        try:
+            r = g.run(_export(det, thr, clf_on, clf, out), img, cat)
+        except g.GraphError as exc:
+            raise gr.Error(str(exc), print_exception=False) from exc
+        except Exception as exc:
+            raise user_error("Exécution du pipeline", exc) from exc
+        res = r["result"]
+        shown = overlay(img, res) if r["output_mode"] == "verdict+heatmap" and res else img
+        s = min(1.0, max(0.0, r["score"]))
+        label = {"Défaut": s, "OK": 1 - s} if r["is_defect"] else {"OK": 1 - s, "Défaut": s}
+        steps = [{k: v for k, v in st.items()} for st in r["steps"]]
+        return shown, label, {"verdict_final": "KO" if r["is_defect"] else "OK", "etapes": steps}
+
+    run.click(execute, [image, category] + cfg, [out_img, verdict, trace])

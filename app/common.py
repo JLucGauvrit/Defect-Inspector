@@ -1,0 +1,92 @@
+"""Utilitaires partagés par les onglets : rendu des images, erreurs, constantes."""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import gradio as gr
+import numpy as np
+from PIL import Image, ImageDraw
+
+from inspector.core.result import Result
+
+log = logging.getLogger("inspector.app")
+
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES_DIR = ROOT / "app" / "examples"
+
+MVTEC_CATEGORIES = [
+    "bottle", "cable", "capsule", "carpet", "grid", "hazelnut", "leather", "metal_nut",
+    "pill", "screw", "tile", "toothbrush", "transistor", "wood", "zipper",
+]
+
+GITHUB_URL = "https://github.com/JLucGauvrit/Defect-Inspector"
+HF_URL = "https://huggingface.co/Jihlrook"
+
+
+def user_error(action: str, exc: Exception) -> gr.Error:
+    """Journalise la trace côté serveur, renvoie un message court pour l'écran."""
+    log.exception("%s a échoué", action)
+    detail = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+    return gr.Error(f"{action} : {detail}", print_exception=False)
+
+
+def ensure_rgb(image: np.ndarray | None) -> np.ndarray:
+    if image is None:
+        raise gr.Error("Charge d'abord une image.", print_exception=False)
+    img = np.asarray(image)
+    if img.ndim == 2:
+        img = np.stack([img] * 3, axis=-1)
+    return np.ascontiguousarray(img[..., :3].astype(np.uint8))
+
+
+def _colormap(v: np.ndarray) -> np.ndarray:
+    """Dégradé bleu nuit, violet, orange, jaune pour des valeurs dans [0, 1]."""
+    anchors = np.array([[0, 0, 40], [90, 20, 120], [230, 90, 20], [255, 230, 80]], dtype=float)
+    pos = np.linspace(0, 1, len(anchors))
+    return np.stack([np.interp(v, pos, anchors[:, c]) for c in range(3)], axis=-1)
+
+
+def _resized_heatmap(heatmap: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    h = np.clip(np.asarray(heatmap, dtype=np.float32), 0, 1)
+    img = Image.fromarray((h * 255).astype(np.uint8)).resize(size, Image.BILINEAR)
+    return np.asarray(img, dtype=np.float32) / 255.0
+
+
+def draw_boxes(image: np.ndarray, boxes: list) -> np.ndarray:
+    pil = Image.fromarray(image)
+    d = ImageDraw.Draw(pil)
+    for x1, y1, x2, y2, conf in boxes:
+        d.rectangle([x1, y1, x2, y2], outline=(255, 120, 0), width=3)
+        d.text((x1 + 3, max(0, y1 - 12)), f"{conf:.2f}", fill=(255, 120, 0))
+    return np.asarray(pil)
+
+
+def overlay(image: np.ndarray, res: Result) -> np.ndarray:
+    """Heatmap superposée et/ou boîtes ; image seule si le modèle ne fournit ni l'une ni l'autre."""
+    out = image
+    if res.heatmap is not None:
+        h = _resized_heatmap(res.heatmap, (image.shape[1], image.shape[0]))
+        alpha = (0.65 * h)[..., None]
+        out = (image * (1 - alpha) + _colormap(h) * alpha).astype(np.uint8)
+    if res.boxes:
+        out = draw_boxes(out, res.boxes)
+    return out
+
+
+def mask_image(image: np.ndarray, res: Result, threshold: float) -> np.ndarray | None:
+    """Masque binaire (blanc = zone au-dessus du seuil). None si aucune localisation."""
+    h, w = image.shape[:2]
+    if res.heatmap is not None:
+        m = _resized_heatmap(res.heatmap, (w, h)) >= threshold
+    elif res.boxes:
+        m = np.zeros((h, w), dtype=bool)
+        for x1, y1, x2, y2, _ in res.boxes:
+            m[max(0, int(y1)):int(y2), max(0, int(x1)):int(x2)] = True
+    else:
+        return None
+    return np.repeat((m * 255).astype(np.uint8)[..., None], 3, axis=-1)
+
+
+def clamp01(x: float) -> float:
+    return float(min(1.0, max(0.0, x)))
