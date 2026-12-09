@@ -18,7 +18,6 @@ Sans Docker : `pip install -r requirements.txt`, puis
 ## Prod (homelab)
 
 ```bash
-docker network create caddy        # une seule fois, si absent
 cp .env.example .env               # facultatif : MEM_LIMIT (6g par défaut)
 make prod-up
 make prod-logs
@@ -26,7 +25,7 @@ make prod-gpu-check                # doit lister uniquement la RTX 2060 SUPER
 make prod-down
 ```
 
-Le bloc Caddy à ajouter est dans `Caddyfile.snippet` (defect.gvrt.fr).
+L'UI écoute sur le port 7860 de la VM. Son exposition au-delà de la VM ne relève pas de ce dépôt.
 
 ### Déploiement continu
 
@@ -36,7 +35,7 @@ et vérifie qu'il voit exactement une carte (la seule de la VM). Lancement manue
 
 Prérequis sur le dépôt : aucun (variable Actions `MEM_LIMIT` seulement si autre que 6g).
 Prérequis sur l'hôte du runner : Docker + compose v2, make, NVIDIA Container Toolkit,
-réseau `caddy`, utilisateur du runner autorisé à lancer docker.
+utilisateur du runner autorisé à lancer docker.
 
 ## Contrat avec src/inspector
 

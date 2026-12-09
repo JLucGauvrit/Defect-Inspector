@@ -2,7 +2,6 @@
 # Prérequis (une fois) :
 #   - un runner auto-hébergé Linux enregistré sur le dépôt, avec Docker (compose v2), make
 #     et le NVIDIA Container Toolkit ; l'utilisateur du runner doit pouvoir lancer docker ;
-#   - le réseau Docker externe `caddy` sur l'hôte ;
 #   - facultatif : variable Actions MEM_LIMIT (6g par défaut).
 name: Déploiement
 

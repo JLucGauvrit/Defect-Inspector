@@ -1,6 +1,5 @@
-# Prod sur le homelab. Aucun port publié : le reverse proxy Caddy joint le
-# conteneur par le réseau Docker externe `caddy`.
-#   docker network create caddy      (une seule fois, si absent)
+# Prod sur la VM du homelab. L'UI écoute sur le port 7860 de la VM ;
+# l'exposition au-delà de la VM est gérée hors de ce projet.
 #   docker compose -f compose.prod.yml up -d --build
 name: defect-inspector
 
@@ -32,17 +31,13 @@ services:
     volumes:
       - weights:/data/weights
       - hf-cache:/data/hf
-    networks:
-      - caddy
+    ports:
+      - "7860:7860"
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-
-networks:
-  caddy:
-    external: true
 
 volumes:
   weights:

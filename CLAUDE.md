@@ -17,7 +17,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `src/inspector/pipeline/graph.py` : schéma JSON du pipeline, `infer` (charge, prédit, décharge), `run`.
 - `app/app.py` assemble ; un fichier par onglet dans `app/tabs/` ; `app/common.py` : rendu d'images et erreurs.
 - L'UI ne passe que par le registre et `Result`. `gradio app/app.py` ne marche pas (collision de nom `app`) : utiliser `dev.py`.
-- Docker : stages `base` (CUDA 12.6 + torch 2.14.1+cu126 via uv), `dev`, `prod`. Prod sans port publié, réseau externe `caddy`.
+- Docker : stages `base` (CUDA 12.6 + torch 2.14.1+cu126 via uv), `dev`, `prod`. Prod : port 7860 publié sur la VM.
+- Périmètre : le projet s'arrête au conteneur. Reverse proxy, DNS et exposition hors de la VM ne font pas partie du dépôt.
 
 ## Documentation
 

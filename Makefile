@@ -17,7 +17,6 @@ test:
 	$(DEV) run --rm inspector pytest -q
 
 prod-up:
-	@docker network inspect caddy >/dev/null 2>&1 || (echo "Réseau Docker 'caddy' introuvable"; exit 1)
 	$(PROD) up -d --build
 
 prod-logs:
