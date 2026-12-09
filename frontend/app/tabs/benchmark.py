@@ -1,51 +1,26 @@
-"""Onglet Benchmark : lecture seule de results/benchmark.json, rien n'est recalculé.
+"""Onglet Benchmark : lecture seule de results/benchmark.json via l'API, rien n'est recalculé.
 
-Schéma attendu (toutes les métriques sont optionnelles, une valeur absente
-s'affiche comme vide) :
-  {"rows": [{"model": str, "family": str, "dataset": str, "hardware": "cpu"|"gpu",
-             "auroc_image": float|null, "auroc_pixel": float|null, "f1": float|null,
-             "latency_ms": float|null, "needs_defect_images": bool|null,
-             "per_category": {"bottle": float, ...}}]}
-Une liste JSON de lignes est aussi acceptée.
+Le schéma du fichier est décrit dans `inspector.benchmark` (côté API). Une métrique
+absente s'affiche comme vide.
 """
 from __future__ import annotations
-
-import json
-import logging
-import os
-from pathlib import Path
 
 import gradio as gr
 import pandas as pd
 
-from app.common import ROOT
-
-log = logging.getLogger("inspector.app")
+from app.client import ApiError, api
 
 COLUMNS = ["Modèle", "Famille", "AUROC image", "AUROC pixel", "F1", "Latence (ms)",
            "Images de défauts requises"]
 ALL = "Tous"
 
 
-def _path() -> Path:
-    return Path(os.environ.get("INSPECTOR_BENCHMARK_PATH", ROOT / "results" / "benchmark.json"))
-
-
 def load_rows() -> tuple[list[dict], str]:
     """Retourne (lignes, message). Message vide si tout va bien."""
-    p = _path()
-    if not p.exists():
-        return [], f"Fichier `{p.name}` introuvable : aucun résultat à afficher. Lance le benchmark pour le générer."
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        log.warning("benchmark illisible : %s", exc)
-        return [], f"Fichier `{p.name}` illisible ou invalide (JSON). Aucun résultat affiché."
-    rows = data.get("rows", []) if isinstance(data, dict) else data
-    rows = [r for r in rows if isinstance(r, dict) and r.get("model")] if isinstance(rows, list) else []
-    if not rows:
-        return [], f"Fichier `{p.name}` vide : aucun résultat à afficher."
-    return rows, ""
+        return api().benchmark()
+    except ApiError as exc:
+        return [], f"Résultats indisponibles : {exc}"
 
 
 def _num(x):

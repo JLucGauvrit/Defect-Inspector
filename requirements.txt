@@ -1,6 +1,0 @@
-# PyTorch et torchvision sont installés à part dans le Dockerfile (wheel CUDA explicite).
-# Ajoute ici les dépendances des détecteurs réels (timm, anomalib, ultralytics, ...).
-gradio>=6.33,<7
-numpy>=1.26
-pillow>=10
-pandas>=2.1

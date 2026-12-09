@@ -1,29 +1,28 @@
--include .env
-export
+PROD = docker compose -f docker-compose.prod.yaml
 
-DEV  = docker compose -f compose.dev.yml
-PROD = docker compose -f compose.prod.yml
+.PHONY: dev down logs test prod-up prod-down prod-logs gpu-check
 
-.PHONY: dev dev-gpu test prod-up prod-logs prod-down prod-gpu-check
+dev:        ## UI + API en local avec le GPU, rechargement auto
+	docker compose up --build
 
-dev:            ## UI en local, CPU + détecteurs factices, rechargement auto
-	$(DEV) up --build
+down:
+	docker compose down
 
-dev-gpu:        ## UI en local avec la vraie carte (GPU_UUID requis dans .env)
-	@test -n "$(GPU_UUID)" || (echo "GPU_UUID manquant : copie .env.example en .env"; exit 1)
-	$(DEV) --profile gpu up --build inspector-gpu
+logs:
+	docker compose logs -f --tail=200
 
-test:
-	$(DEV) run --rm inspector pytest -q
+test:       ## tests des deux services, détecteurs factices
+	docker compose run --rm --no-deps -e INSPECTOR_FAKE=1 api pytest -q
+	docker compose run --rm --no-deps ui pytest -q
 
-prod-up:
-	$(PROD) up -d --build
-
-prod-logs:
-	$(PROD) logs -f --tail=200
+prod-up:    ## --remove-orphans : retire l'ancien conteneur unique defect-inspector
+	$(PROD) up -d --build --remove-orphans
 
 prod-down:
 	$(PROD) down
 
-prod-gpu-check: ## doit lister uniquement la RTX 2060 SUPER
-	$(PROD) exec inspector nvidia-smi -L
+prod-logs:
+	$(PROD) logs -f --tail=200
+
+gpu-check:  ## doit lister une seule carte
+	$(PROD) exec api nvidia-smi -L

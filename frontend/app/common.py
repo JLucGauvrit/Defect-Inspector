@@ -8,7 +8,7 @@ import gradio as gr
 import numpy as np
 from PIL import Image, ImageDraw
 
-from inspector.core.result import Result
+from app.client import Result
 
 log = logging.getLogger("inspector.app")
 

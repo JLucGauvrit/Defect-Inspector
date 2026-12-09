@@ -1,0 +1,60 @@
+# Prod sur la VM du homelab. Seule l'UI publie un port (7860) ; l'API reste interne
+# au réseau du projet. L'exposition au-delà de la VM est gérée hors de ce projet.
+#   docker compose -f docker-compose.prod.yaml up -d --build --remove-orphans
+name: defect-inspector
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:size=512m,mode=1777
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  api:
+    <<: *hardening
+    build:
+      context: backend
+      target: prod
+    image: defect-inspector-api:prod
+    container_name: defect-inspector-api
+    environment:
+      INSPECTOR_FAKE: "0"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1   # la VM du homelab n'a qu'une carte
+              capabilities: [gpu]
+    mem_limit: ${MEM_LIMIT:-6g}
+    volumes:
+      - weights:/data/weights
+      - hf-cache:/data/hf
+
+  ui:
+    <<: *hardening
+    build:
+      context: frontend
+      target: prod
+    image: defect-inspector-ui:prod
+    container_name: defect-inspector-ui
+    environment:
+      INSPECTOR_API_URL: http://api:8000
+    mem_limit: 1g
+    ports:
+      - "7860:7860"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  weights:
+  hf-cache:

@@ -48,21 +48,6 @@ def infer(name: str, image: np.ndarray, category: str) -> Result:
             pass
 
 
-def linear_graph(detector: str, threshold: float, classifier: str | None = None,
-                 output: str = "verdict") -> dict[str, Any]:
-    nodes = [{"id": "in", "type": "input", "params": {}},
-             {"id": "det", "type": "detector", "params": {"model": detector, "threshold": threshold}}]
-    last = "det"
-    if classifier:
-        nodes.append({"id": "clf", "type": "classifier",
-                      "params": {"model": classifier, "threshold": threshold}})
-        last = "clf"
-    nodes.append({"id": "out", "type": "output", "params": {"mode": output}})
-    chain = ["in", "det"] + (["clf"] if classifier else []) + ["out"]
-    edges = [{"source": a, "target": b} for a, b in zip(chain, chain[1:])]
-    return {"version": SCHEMA_VERSION, "nodes": nodes, "edges": edges}
-
-
 def _order(graph: dict[str, Any]) -> list[dict[str, Any]]:
     if graph.get("version") != SCHEMA_VERSION:
         raise GraphError(f"Version de graphe non supportée : {graph.get('version')!r}")
@@ -70,6 +55,8 @@ def _order(graph: dict[str, Any]) -> list[dict[str, Any]]:
     for n in nodes.values():
         if n.get("type") not in NODE_TYPES:
             raise GraphError(f"Type de nœud inconnu : {n.get('type')!r}")
+        if n["type"] in ("detector", "classifier") and not n.get("params", {}).get("model"):
+            raise GraphError(f"Nœud {n['id']!r} : paramètre `model` manquant.")
     indeg = {i: 0 for i in nodes}
     out: dict[str, list[str]] = {i: [] for i in nodes}
     for e in graph.get("edges", []):
@@ -110,12 +97,12 @@ def run(graph: dict[str, Any], image: np.ndarray, category: str) -> dict[str, An
                 continue
             res = infer(p["model"], image, category)
             threshold = float(p.get("threshold", 0.5))
-            verdict = res.score >= threshold
+            verdict = bool(res.score >= threshold)
             current = res
-            steps.append({"node": node["id"], "model": res.model_name, "score": res.score,
+            steps.append({"node": node["id"], "model": res.model_name, "score": float(res.score),
                           "threshold": threshold, "is_defect": verdict,
-                          "latency_ms": res.latency_ms})
+                          "latency_ms": float(res.latency_ms)})
         elif node["type"] == "output":
             mode = p.get("mode", "verdict")
     return {"steps": steps, "is_defect": bool(verdict),
-            "score": current.score if current else 0.0, "result": current, "output_mode": mode}
+            "score": float(current.score) if current else 0.0, "result": current, "output_mode": mode}

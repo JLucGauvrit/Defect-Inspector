@@ -6,8 +6,8 @@ on:
   push:
     branches: [main]
     paths:
-      - "src/**"
-      - "app/**"
+      - "backend/src/**"
+      - "frontend/app/**"
       - "docs/**"
       - "Doxyfile"
       - ".github/workflows/docs.yml"

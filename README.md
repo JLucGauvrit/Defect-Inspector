@@ -3,51 +3,106 @@
 Détection de défauts industriels : 4 approches comparées sur MVTec AD.
 Interface Gradio à 4 onglets : Inspection, Comparaison, Benchmark, Pipeline.
 
-## Lancer en local (sans GPU)
+## Architecture
 
-```bash
-cp .env.example .env
-make dev          # http://localhost:7860, détecteurs factices, rechargement auto
-make dev-gpu      # avec la vraie carte (GPU_UUID requis)
-make test
+Deux conteneurs :
+
+| Service | Dossier | Rôle |
+|---|---|---|
+| `api` | `backend/` | FastAPI + CUDA/torch, GPU. Registre des détecteurs, inférence, pipeline, benchmark. Port 8000, jamais publié en prod. |
+| `ui` | `frontend/` | Gradio, sans torch ni GPU. Rendu (heatmap, masque, boîtes) ; tout passe par l'API (`app/client.py`). Port 7860. |
+
+L'ui démarre une fois l'api saine. Les deux ne partagent aucun code : leur seul contrat est l'API HTTP
+décrite plus bas.
+
+```
+backend/                   service api
+  Dockerfile               CUDA 12.6 + torch 2.14.1+cu126, cibles dev / prod
+  src/inspector/core/      Result, registre, détecteurs factices
+  src/inspector/pipeline/  schéma de graphe v1 et exécuteur
+  src/inspector/api/       routes FastAPI et schémas JSON
+  results/                 benchmark.json
+  tests/
+frontend/                  service ui
+  Dockerfile               python:3.11-slim, cibles dev / prod
+  app/client.py            client HTTP de l'API
+  app/tabs/                un fichier par onglet
+  tests/
+docker-compose.yaml        dev
+docker-compose.prod.yaml   prod
 ```
 
-Sans Docker : `pip install -r requirements.txt`, puis
-`INSPECTOR_FAKE=1 PYTHONPATH=.:src python -m app.app`.
+## Lancer en local (avec le GPU)
 
-## Prod (homelab)
+Prérequis : Docker avec accès au GPU NVIDIA (Docker Desktop + WSL2 sous Windows, NVIDIA Container
+Toolkit sous Linux). L'api prend la carte de la machine (`count: 1`).
 
 ```bash
-cp .env.example .env               # facultatif : MEM_LIMIT (6g par défaut)
-make prod-up
+INSPECTOR_FAKE=1 docker compose up --build   # détecteurs factices : http://127.0.0.1:7860
+docker compose up --build                    # détecteurs réels (registre vide tant que inspector.detectors n'existe pas)
+make test                                    # tests des deux services (détecteurs factices)
+```
+
+La documentation interactive de l'API est sur http://127.0.0.1:8000/docs (dev seulement). Le rechargement
+auto est actif des deux côtés (code monté en volume). Sous Windows sans `make`, `docker compose up --build`
+suffit pour le dev.
+
+Sans Docker, détecteurs factices :
+
+```bash
+cd backend  && pip install -r requirements.txt && INSPECTOR_FAKE=1 PYTHONPATH=src uvicorn inspector.api.app:app --port 8000
+cd frontend && pip install -r requirements.txt && INSPECTOR_API_URL=http://127.0.0.1:8000 python -m app.app
+```
+
+Tests sans Docker ni torch : `pip install -r requirements.txt -r requirements-dev.txt`, puis `pytest`
+dans `backend/` et dans `frontend/`.
+
+## Prod (VM du homelab)
+
+```bash
+make prod-up      # build + démarrage, retire les conteneurs orphelins (dont l'ancien conteneur unique)
 make prod-logs
-make prod-gpu-check                # doit lister uniquement la RTX 2060 SUPER
+make gpu-check    # l'api doit voir une seule carte
 make prod-down
 ```
 
 L'UI écoute sur le port 7860 de la VM. Son exposition au-delà de la VM ne relève pas de ce dépôt.
+`MEM_LIMIT` (6g par défaut) limite la mémoire de l'api.
 
 ### Déploiement continu
 
-`.github/workflows/deploy.yml` : à chaque push sur `main`, les tests tournent sur un runner GitHub,
-puis le runner auto-hébergé du homelab lance `make prod-up`, attend que le conteneur soit sain
-et vérifie qu'il voit exactement une carte (la seule de la VM). Lancement manuel possible (onglet Actions).
+`.github/workflows/deploy.yml` : à chaque push sur `main`, les tests des deux services tournent sur un
+runner GitHub, puis le runner auto-hébergé du homelab lance `make prod-up`, attend que `api` et `ui`
+soient sains et vérifie que l'api voit exactement une carte. Lancement manuel possible (onglet Actions).
 
 Prérequis sur le dépôt : aucun (variable Actions `MEM_LIMIT` seulement si autre que 6g).
 Prérequis sur l'hôte du runner : Docker + compose v2, make, NVIDIA Container Toolkit,
 utilisateur du runner autorisé à lancer docker.
 
-## Contrat avec src/inspector
+## API
 
-L'UI n'utilise que `inspector.core.registry` (`get`, `available`) et `Result`.
+| Route | Entrée | Sortie |
+|---|---|---|
+| `GET /health` | | `{"status", "models"}` |
+| `GET /models` | | `[{"name", "family", "needs_defect_images"}]` |
+| `POST /infer` | multipart : `image`, `model`, `category` | `{"score", "is_defect", "heatmap_png", "boxes", "latency_ms", "model_name"}` |
+| `POST /pipeline/run` | multipart : `image`, `category`, `graph` (JSON) | `{"steps", "is_defect", "score", "result", "output_mode"}` |
+| `GET /benchmark` | | `{"rows", "message"}` |
+
+`heatmap_png` : PNG 8 bits en base64 (0 = 0.0, 255 = 1.0). `boxes` : `[x1, y1, x2, y2, confiance]` en pixels
+de l'image envoyée. Erreurs : `{"detail": "..."}`, 404 modèle inconnu, 422 image ou graphe invalide.
+Les inférences passent une par une (un seul GPU).
+
+## Contrat d'un détecteur
+
 Un détecteur enregistré expose `name`, `family`, `needs_defect_images`,
 `load()`, `unload()` et `predict(image, category) -> Result`.
 Le score est normalisé dans [0, 1] ; la heatmap est HxW dans [0, 1].
-Les détecteurs réels sont chargés depuis `inspector.detectors` (s'il existe).
+Les détecteurs réels sont chargés depuis `inspector.detectors` (s'il existe, dans `backend/src/`).
 
-## Format de results/benchmark.json
+## Format de backend/results/benchmark.json
 
-Lu tel quel par l'onglet Benchmark, jamais recalculé. Champs absents ou `null` : cellule vide.
+Lu tel quel par l'API et affiché par l'onglet Benchmark, jamais recalculé. Champs absents ou `null` : cellule vide.
 
 ```json
 {"rows": [{"model": "...", "family": "...", "dataset": "...", "hardware": "cpu",
@@ -57,6 +112,6 @@ Lu tel quel par l'onglet Benchmark, jamais recalculé. Champs absents ou `null` 
 
 ## Pipeline
 
-Le graphe exporté suit le schéma v1 de `src/inspector/pipeline/graph.py` et est exécuté par ce module.
-`gradio_workflowbuilder` 0.0.1 exige gradio<6 et propose des nœuds orientés agents LLM : l'onglet
-utilise donc la liste d'étapes configurables.
+L'onglet construit un graphe au schéma v1 de `backend/src/inspector/pipeline/graph.py` ; l'API le valide
+et l'exécute. `gradio_workflowbuilder` 0.0.1 exige gradio<6 et propose des nœuds orientés agents LLM :
+l'onglet utilise donc la liste d'étapes configurables.

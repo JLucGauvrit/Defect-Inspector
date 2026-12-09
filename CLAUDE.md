@@ -4,31 +4,43 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commandes
 
-- `make dev` : UI en conteneur, CPU + `INSPECTOR_FAKE=1`, rechargement auto (`gradio dev.py --demo-name demo`)
-- `make dev-gpu` : idem avec la vraie carte (`GPU_UUID` dans `.env`)
-- `make test` : pytest dans le conteneur dev ; un seul test : `docker compose -f compose.dev.yml run --rm inspector pytest tests/test_core.py::test_cycle_rejected`
-- `make prod-up | prod-logs | prod-down | prod-gpu-check`
-- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : tests (ubuntu-latest) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`. Pas de `.env` : la prod prend la seule carte de la VM (`count: 1`), `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
-- Hors Docker : `INSPECTOR_FAKE=1 PYTHONPATH=.:src python -m app.app` (port 7860)
+- `docker compose up --build` (ou `make dev`) : `api` + `ui` en local avec le GPU (`count: 1`), code monté, rechargement auto. Sans `INSPECTOR_FAKE=1` devant, le registre est vide (pas encore de `inspector.detectors`) : l'UI démarre sans modèle. `make` n'est pas installé sur le poste Windows de dev.
+- Poste de dev : Windows, Docker Desktop, une seule carte GeForce MX350 (Pascal sm_61, 2 Go, ~1,5 Go libres). torch 2.14.1+cu126 y tourne (le wheel embarque sm_60, compatible). Prod : une RTX 2060 SUPER (sm_75). Un modèle qui tient en prod peut manquer de VRAM en dev.
+- `make test` : pytest des deux services ; un seul test : `docker compose run --rm --no-deps -e INSPECTOR_FAKE=1 api pytest tests/test_core.py::test_cycle_rejected`
+- Hors Docker : `cd backend && pytest` (config dans `backend/pyproject.toml`), `cd frontend && pytest`. Le back se teste sans torch.
+- `make prod-up | prod-logs | prod-down | gpu-check` (fichier `docker-compose.prod.yaml`)
+- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : tests back et front (ubuntu-latest) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`, attente que `defect-inspector-api` et `defect-inspector-ui` soient sains, `gpu-check`. `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
 
 ## Architecture
 
-- `src/inspector/core/` : `Result`, registre (`get`, `available`, `register`), détecteurs factices (`fake.py`).
-- `src/inspector/pipeline/graph.py` : schéma JSON du pipeline, `infer` (charge, prédit, décharge), `run`.
-- `app/app.py` assemble ; un fichier par onglet dans `app/tabs/` ; `app/common.py` : rendu d'images et erreurs.
-- L'UI ne passe que par le registre et `Result`. `gradio app/app.py` ne marche pas (collision de nom `app`) : utiliser `dev.py`.
-- Docker : stages `base` (CUDA 12.6 + torch 2.14.1+cu126 via uv), `dev`, `prod`. Prod : port 7860 publié sur la VM.
-- Périmètre : le projet s'arrête au conteneur. Reverse proxy, DNS et exposition hors de la VM ne font pas partie du dépôt.
+- Deux services. `api` (`backend/`) : FastAPI, CUDA 12.6 + torch 2.14.1+cu126 via uv, GPU. `ui` (`frontend/`) : Gradio sur python:3.11-slim, sans torch ni GPU.
+- `backend/src/inspector/core/` : `Result`, registre (`get`, `available`, `register`), détecteurs factices (`fake.py`).
+- `backend/src/inspector/pipeline/graph.py` : schéma JSON v1 du pipeline, `infer` (charge, prédit, décharge), `run`.
+- `backend/src/inspector/api/` : routes (`app.py`) et schémas JSON (`schemas.py`). Un verrou sérialise les inférences (un seul GPU). `bootstrap.py` remplit le registre au démarrage, `benchmark.py` lit `backend/results/benchmark.json`.
+- `frontend/app/client.py` : seul lien UI -> API (`INSPECTOR_API_URL`). Le front n'importe jamais `inspector`. `app/app.py` assemble ; un fichier par onglet dans `app/tabs/` ; `app/common.py` : rendu d'images et erreurs.
+- Heatmap transmise en PNG 8 bits base64. L'onglet Pipeline construit le graphe, l'API le valide.
+- `gradio app/app.py` ne marche pas (collision de nom `app`) : utiliser `frontend/dev.py`.
+- Prod : seul `ui` publie un port (7860 sur la VM) ; `api` reste interne au réseau du projet.
+- Périmètre : le projet s'arrête aux conteneurs. Reverse proxy, DNS et exposition hors de la VM ne font pas partie du dépôt.
+
+## Pièges
+
+- Bind mount Windows : pas d'événements fichiers dans les conteneurs. `WATCHFILES_FORCE_POLLING=true` (compose dev) fait marcher `uvicorn --reload` ; le rechargement Gradio fonctionne sans réglage.
+- `make prod-up` passe `--remove-orphans` : sans ça, l'ancien conteneur unique `defect-inspector` garde le port 7860 et `ui` ne démarre pas.
+- Le registre est global au processus : `backend/tests/test_api.py` le vide avant de démarrer l'app (le lifespan réenregistre les factices). `test_api.py` importe l'aide `chain` depuis `test_core.py`.
+- L'avertissement `StarletteDeprecationWarning` (httpx dans `TestClient`) vient de FastAPI, pas du code.
+- La sortie de `graph.run` part en JSON : convertir les valeurs numpy en types Python (`float`, `bool`).
+- Gortex suit le dépôt : préfixer les chemins par `Defect-Inspector/` (plusieurs dépôts suivis ont un `README.md`). Il signale à tort `_lifespan` comme code mort et les routes comme sans consommateur (appels httpx de `client.py` non reliés).
 
 ## Documentation
 
-Générée par Doxygen depuis `src/inspector/` et `app/`, page d'accueil `docs/mainpage.md` (voir `Doxyfile`).
+Générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`, page d'accueil `docs/mainpage.md` (voir `Doxyfile`).
 
 - En local : `doxygen Doxyfile`, puis ouvrir `docs/html/index.html` (`docs/html/` est ignoré par git). Graphviz (`dot`)
   est nécessaire pour les diagrammes de classes.
-- CI : `.github/workflows/docs.yml` génère et déploie sur GitHub Pages à chaque push sur `main` touchant `src/`, `app/`,
-  `docs/`, `Doxyfile` ou le workflow ; lancement manuel possible. Les avertissements Doxygen apparaissent en annotation
-  `::warning::` sans faire échouer le job. Le dépôt doit avoir Settings > Pages > Source = "GitHub Actions".
+- CI : `.github/workflows/docs.yml` génère et déploie sur GitHub Pages à chaque push sur `main` touchant `backend/src/`,
+  `frontend/app/`, `docs/`, `Doxyfile` ou le workflow ; lancement manuel possible. Les avertissements Doxygen apparaissent
+  en annotation `::warning::` sans faire échouer le job. Le dépôt doit avoir Settings > Pages > Source = "GitHub Actions".
 - `HIDE_UNDOC_MEMBERS = YES` : une fonction, classe ou module sans docstring n'apparaît pas. Documenter tout nouvel
   élément public et vérifier les avertissements du workflow.
 - Style : une docstring `"""..."""` simple est affichée telle quelle. Pour une doc formatée, commencer par `"""!` et

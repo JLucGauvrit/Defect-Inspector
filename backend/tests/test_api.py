@@ -1,0 +1,102 @@
+import base64
+import io
+import json
+import os
+
+import numpy as np
+import pytest
+from PIL import Image
+
+os.environ["INSPECTOR_FAKE"] = "1"
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from inspector.api.app import app  # noqa: E402
+from inspector.core import registry  # noqa: E402
+
+from test_core import chain  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client():
+    registry._FACTORIES.clear()  # le démarrage de l'API réenregistre les factices
+    with TestClient(app) as c:
+        yield c
+
+
+def png(shape=(48, 64, 3)) -> bytes:
+    img = np.random.default_rng(1).integers(0, 255, shape, dtype=np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(img).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json()["models"] == 4
+
+
+def test_models(client):
+    models = client.get("/models").json()
+    assert [m["name"] for m in models][:1] == ["fake-statistique"]
+    assert {"name", "family", "needs_defect_images"} <= set(models[0])
+
+
+def test_infer_returns_decodable_heatmap(client):
+    r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
+                    data={"model": "fake-statistique", "category": "bottle"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert 0 <= body["score"] <= 1 and body["model_name"] == "fake-statistique"
+    heat = Image.open(io.BytesIO(base64.b64decode(body["heatmap_png"])))
+    assert heat.mode == "L" and heat.size == (64, 64)
+
+
+def test_infer_boxes_in_image_pixels(client):
+    r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
+                    data={"model": "fake-detection", "category": "bottle"})
+    body = r.json()
+    assert body["heatmap_png"] is None
+    assert all(len(b) == 5 for b in body["boxes"])
+
+
+def test_infer_unknown_model(client):
+    r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
+                    data={"model": "absent", "category": "bottle"})
+    assert r.status_code == 404 and "absent" in r.json()["detail"]
+
+
+def test_infer_unreadable_image(client):
+    r = client.post("/infer", files={"image": ("x.png", b"pas une image", "image/png")},
+                    data={"model": "fake-statistique", "category": "bottle"})
+    assert r.status_code == 422 and r.json()["detail"] == "Image illisible."
+
+
+def test_pipeline_run(client):
+    graph = chain("fake-statistique", 0.0, "fake-detection")  # seuil 0 : toujours KO
+    r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
+                    data={"category": "bottle", "graph": json.dumps(graph)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["is_defect"] and len(body["steps"]) == 2
+    assert body["result"]["model_name"] == "fake-detection"
+
+
+def test_pipeline_invalid_graph(client):
+    graph = chain("fake-statistique", 0.5)
+    graph["edges"].append({"source": "out", "target": "in"})
+    r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
+                    data={"category": "bottle", "graph": json.dumps(graph)})
+    assert r.status_code == 422 and "cycle" in r.json()["detail"]
+
+
+def test_pipeline_unknown_model(client):
+    r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
+                    data={"category": "bottle", "graph": json.dumps(chain("absent", 0.5))})
+    assert r.status_code == 404
+
+
+def test_benchmark_missing(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("INSPECTOR_BENCHMARK_PATH", str(tmp_path / "absent.json"))
+    body = client.get("/benchmark").json()
+    assert body["rows"] == [] and "introuvable" in body["message"]

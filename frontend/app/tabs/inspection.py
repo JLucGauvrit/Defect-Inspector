@@ -5,9 +5,7 @@ import gradio as gr
 
 from app.common import (EXAMPLES_DIR, MVTEC_CATEGORIES, clamp01, draw_boxes, ensure_rgb,
                         mask_image, overlay, user_error)
-from inspector.core.registry import available
-from inspector.core.result import Result
-from inspector.pipeline.graph import infer
+from app.client import Result, api, model_names
 
 VIEWS = ["Image", "Heatmap", "Masque"]
 
@@ -57,7 +55,7 @@ def _details(res: Result | None, threshold: float, image) -> dict:
 
 
 def build() -> None:
-    models = available()
+    models = model_names()
     with gr.Row():
         with gr.Column():
             image = gr.Image(label="Image à inspecter", type="numpy", sources=["upload", "clipboard"])
@@ -85,9 +83,9 @@ def build() -> None:
     def analyze(img, cat, name, thr, v):
         img = ensure_rgb(img)
         if not name:
-            raise gr.Error("Aucun modèle disponible dans le registre.", print_exception=False)
+            raise gr.Error("Aucun modèle disponible (API injoignable ou registre vide).", print_exception=False)
         try:
-            res = infer(name, img, cat)
+            res = api().infer(img, name, cat)
         except gr.Error:
             raise
         except Exception as exc:

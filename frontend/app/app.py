@@ -1,16 +1,17 @@
-"""Assemblage de l'UI : en-tête et onglets. Lancement : python -m app.app"""
+"""Assemblage de l'UI : en-tête et onglets. Lancement : python -m app.app
+
+Aucun modèle ici : les onglets passent par l'API d'inférence (`app.client`).
+"""
 from __future__ import annotations
 
 import logging
 
 import gradio as gr
 
-from app import bootstrap
 from app.common import GITHUB_URL, HF_URL
 from app.tabs import benchmark, comparison, inspection, pipeline
 
 logging.basicConfig(level=logging.INFO)
-bootstrap.setup()
 
 
 def build_demo() -> gr.Blocks:

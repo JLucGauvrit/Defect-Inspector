@@ -1,13 +1,14 @@
-"""Enregistrement des détecteurs au démarrage."""
+"""Enregistrement des détecteurs au démarrage de l'API."""
 from __future__ import annotations
 
 import logging
 import os
 
-log = logging.getLogger("inspector.app")
+log = logging.getLogger("inspector")
 
 
 def setup() -> None:
+    """Remplit le registre : détecteurs factices si `INSPECTOR_FAKE=1`, sinon `inspector.detectors`."""
     if os.environ.get("INSPECTOR_FAKE") == "1":
         from inspector.core.fake import register_fakes
 

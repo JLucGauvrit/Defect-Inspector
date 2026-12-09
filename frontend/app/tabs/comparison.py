@@ -4,8 +4,7 @@ from __future__ import annotations
 import gradio as gr
 
 from app.common import MVTEC_CATEGORIES, ensure_rgb, overlay, user_error
-from inspector.core.registry import available, get
-from inspector.pipeline.graph import infer
+from app.client import ApiError, api, model_names
 
 N_CARDS = 4
 
@@ -19,8 +18,9 @@ def _card_md(name: str, family: str, body: str = "") -> str:
 
 
 def build() -> None:
-    names = available()[:N_CARDS]
-    if len(available()) > N_CARDS:
+    all_names = model_names()
+    names = all_names[:N_CARDS]
+    if len(all_names) > N_CARDS:
         gr.Markdown(f"Seuls les {N_CARDS} premiers modèles du registre sont comparés.")
     with gr.Row():
         image = gr.Image(label="Image d'entrée", type="numpy", sources=["upload", "clipboard"])
@@ -41,18 +41,17 @@ def build() -> None:
     def compare(img, cat):
         img = ensure_rgb(img)
         if not names:
-            raise gr.Error("Aucun modèle disponible dans le registre.", print_exception=False)
+            raise gr.Error("Aucun modèle disponible (API injoignable ou registre vide).", print_exception=False)
         total = len(names)
         h = [""] * N_CARDS
         im = [None] * N_CARDS
         v = [""] * N_CARDS
-        families = {}
+        try:
+            families = {m.name: m.family for m in api().models()}
+        except ApiError:
+            families = {}
         for k, n in enumerate(names):
-            try:
-                families[n] = get(n).family
-            except Exception:
-                families[n] = "inconnue"
-            h[k] = _card_md(n, families[n])
+            h[k] = _card_md(n, families.get(n, "inconnue"))
             v[k] = "En attente..."
 
         def out(text):
@@ -64,7 +63,7 @@ def build() -> None:
             v[k] = "Analyse en cours..."
             yield out(_banner(f"Analyse en cours : {done}/{total} ({n})"))
             try:
-                res = infer(n, img, cat)  # charge, prédit, décharge
+                res = api().infer(img, n, cat)  # l'API charge, prédit, décharge
                 im[k] = overlay(img, res)
                 ko = res.is_defect
                 defects += ko

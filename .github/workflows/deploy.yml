@@ -22,6 +22,12 @@ jobs:
   test:
     # Les tests n'utilisent que les détecteurs factices : pas besoin de torch ni du GPU.
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [backend, frontend]
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
     steps:
       - uses: actions/checkout@v7
 
@@ -29,7 +35,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: requirements*.txt
+          cache-dependency-path: ${{ matrix.service }}/requirements*.txt
 
       - name: Installer les dépendances
         run: pip install -r requirements.txt -r requirements-dev.txt
@@ -38,7 +44,6 @@ jobs:
         run: pytest -q
         env:
           INSPECTOR_FAKE: "1"
-          PYTHONPATH: .:src
 
   deploy:
     needs: test
@@ -51,23 +56,25 @@ jobs:
         env:
           MEM_LIMIT: ${{ vars.MEM_LIMIT || '6g' }}
 
-      - name: Attendre que le conteneur soit sain
+      - name: Attendre que les conteneurs soient sains
         run: |
-          for _ in $(seq 1 40); do
-            status=$(docker inspect --format '{{.State.Health.Status}}' defect-inspector 2>/dev/null || echo absent)
-            echo "État : $status"
-            [ "$status" = healthy ] && exit 0
-            [ "$status" = unhealthy ] && break
-            sleep 5
+          for c in defect-inspector-api defect-inspector-ui; do
+            for _ in $(seq 1 40); do
+              status=$(docker inspect --format '{{.State.Health.Status}}' "$c" 2>/dev/null || echo absent)
+              echo "$c : $status"
+              [ "$status" = healthy ] && continue 2
+              [ "$status" = unhealthy ] && break
+              sleep 5
+            done
+            echo "::error::Le conteneur $c n'est pas sain"
+            docker compose -f docker-compose.prod.yaml logs --tail=200
+            exit 1
           done
-          echo "::error::Le conteneur defect-inspector n'est pas sain"
-          docker compose -f compose.prod.yml logs --tail=200
-          exit 1
 
       - name: Vérifier le GPU
-        # Le conteneur doit voir exactement une carte.
+        # Le conteneur api doit voir exactement une carte.
         run: |
-          gpus=$(make -s prod-gpu-check)
+          gpus=$(make -s gpu-check)
           echo "$gpus"
           if [ "$(echo "$gpus" | grep -c '^GPU ')" -ne 1 ]; then
             echo "::error::Le conteneur doit voir exactement une carte"

@@ -1,0 +1,7 @@
+# API d'inférence. PyTorch et torchvision sont installés à part dans le Dockerfile (wheel CUDA explicite).
+# Ajoute ici les dépendances des détecteurs réels (timm, anomalib, ultralytics, ...).
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+numpy>=1.26
+pillow>=10

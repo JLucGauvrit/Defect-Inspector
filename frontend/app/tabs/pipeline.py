@@ -1,4 +1,4 @@
-"""Onglet Pipeline : graphe configurable, exporté en JSON et exécuté par inspector.pipeline.graph.
+"""Onglet Pipeline : graphe configurable, exporté en JSON (schéma v1) et exécuté par l'API.
 
 L'éditeur de nœuds `gradio_workflowbuilder` n'est pas utilisé : voir `_editor_status`.
 La version de secours est une liste d'étapes configurables.
@@ -12,11 +12,13 @@ from pathlib import Path
 
 import gradio as gr
 
+from app.client import api, model_names
 from app.common import MVTEC_CATEGORIES, ensure_rgb, overlay, user_error
-from inspector.core.registry import available
-from inspector.pipeline import graph as g
 
 NONE = "Aucun"
+## Version du schéma de graphe attendue par l'API (`inspector.pipeline.graph`).
+SCHEMA_VERSION = 1
+OUTPUT_MODES = ("verdict", "verdict+heatmap")
 
 
 def _editor_status() -> str:
@@ -38,13 +40,27 @@ def _editor_status() -> str:
     return "Éditeur de nœuds non utilisé : " + ", ".join(reasons) + ". Version de secours ci-dessous."
 
 
+def linear_graph(detector: str, threshold: float, classifier: str | None = None,
+                 output: str = "verdict") -> dict:
+    """Graphe entrée -> détecteur [-> classifieur si KO] -> sortie, au schéma v1."""
+    nodes = [{"id": "in", "type": "input", "params": {}},
+             {"id": "det", "type": "detector", "params": {"model": detector, "threshold": threshold}}]
+    if classifier:
+        nodes.append({"id": "clf", "type": "classifier",
+                      "params": {"model": classifier, "threshold": threshold}})
+    nodes.append({"id": "out", "type": "output", "params": {"mode": output}})
+    ids = [n["id"] for n in nodes]
+    edges = [{"source": a, "target": b} for a, b in zip(ids, ids[1:])]
+    return {"version": SCHEMA_VERSION, "nodes": nodes, "edges": edges}
+
+
 def _export(detector, threshold, use_clf, classifier, output) -> dict:
-    return g.linear_graph(detector, threshold, classifier if use_clf and classifier != NONE else None,
-                          output)
+    return linear_graph(detector, threshold, classifier if use_clf and classifier != NONE else None,
+                        output)
 
 
 def build(demo: gr.Blocks) -> None:
-    models = available()
+    models = model_names()
     gr.Markdown(_editor_status())
     with gr.Row():
         with gr.Column():
@@ -52,7 +68,7 @@ def build(demo: gr.Blocks) -> None:
             threshold = gr.Slider(0, 1, value=0.5, step=0.01, label="2. Seuil")
             use_clf = gr.Checkbox(label="3. Classifieur si KO (seconde étape de confirmation)")
             classifier = gr.Dropdown([NONE] + models, value=NONE, label="Modèle du classifieur")
-            output = gr.Radio(list(g.OUTPUT_MODES), value="verdict", label="4. Sortie")
+            output = gr.Radio(list(OUTPUT_MODES), value="verdict", label="4. Sortie")
             graph_json = gr.JSON(label="Graphe (JSON)")
             download = gr.DownloadButton("Télécharger le JSON", value=None)
         with gr.Column():
@@ -78,11 +94,9 @@ def build(demo: gr.Blocks) -> None:
     def execute(img, cat, det, thr, clf_on, clf, out):
         img = ensure_rgb(img)
         if not det:
-            raise gr.Error("Aucun modèle disponible dans le registre.", print_exception=False)
+            raise gr.Error("Aucun modèle disponible (API injoignable ou registre vide).", print_exception=False)
         try:
-            r = g.run(_export(det, thr, clf_on, clf, out), img, cat)
-        except g.GraphError as exc:
-            raise gr.Error(str(exc), print_exception=False) from exc
+            r = api().run_pipeline(_export(det, thr, clf_on, clf, out), img, cat)
         except Exception as exc:
             raise user_error("Exécution du pipeline", exc) from exc
         res = r["result"]

@@ -8,7 +8,7 @@ PROJECT_BRIEF          = "Détection de défauts industriels : approches compar�
 OUTPUT_DIRECTORY       = docs
 OUTPUT_LANGUAGE        = French
 
-INPUT                  = docs/mainpage.md src/inspector app
+INPUT                  = docs/mainpage.md backend/src/inspector frontend/app
 FILE_PATTERNS          = *.py *.md
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */__pycache__/*
