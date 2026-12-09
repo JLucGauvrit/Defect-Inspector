@@ -28,6 +28,16 @@ make prod-down
 
 Le bloc Caddy à ajouter est dans `Caddyfile.snippet` (defect.gvrt.fr).
 
+### Déploiement continu
+
+`.github/workflows/deploy.yml` : à chaque push sur `main`, les tests tournent sur un runner GitHub,
+puis le runner auto-hébergé du homelab lance `make prod-up`, attend que le conteneur soit sain
+et vérifie qu'il ne voit que la carte `GPU_UUID`. Lancement manuel possible (onglet Actions).
+
+Prérequis sur le dépôt : variable Actions `GPU_UUID` (et `MEM_LIMIT` si autre que 6g).
+Prérequis sur l'hôte du runner : Docker + compose v2, make, NVIDIA Container Toolkit,
+réseau `caddy`, utilisateur du runner autorisé à lancer docker.
+
 ## Contrat avec src/inspector
 
 L'UI n'utilise que `inspector.core.registry` (`get`, `available`) et `Result`.
