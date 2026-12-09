@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `make dev-gpu` : idem avec la vraie carte (`GPU_UUID` dans `.env`)
 - `make test` : pytest dans le conteneur dev ; un seul test : `docker compose -f compose.dev.yml run --rm inspector pytest tests/test_core.py::test_cycle_rejected`
 - `make prod-up | prod-logs | prod-down | prod-gpu-check`
-- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : tests (ubuntu-latest) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`. `.env` y est généré depuis les variables Actions `GPU_UUID` / `MEM_LIMIT`.
+- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : tests (ubuntu-latest) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`. Pas de `.env` : la prod prend la seule carte de la VM (`count: 1`), `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
 - Hors Docker : `INSPECTOR_FAKE=1 PYTHONPATH=.:src python -m app.app` (port 7860)
 
 ## Architecture

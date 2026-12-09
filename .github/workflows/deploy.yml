@@ -3,8 +3,7 @@
 #   - un runner auto-hébergé Linux enregistré sur le dépôt, avec Docker (compose v2), make
 #     et le NVIDIA Container Toolkit ; l'utilisateur du runner doit pouvoir lancer docker ;
 #   - le réseau Docker externe `caddy` sur l'hôte ;
-#   - Settings > Secrets and variables > Actions > Variables : GPU_UUID (nvidia-smi -L),
-#     MEM_LIMIT facultatif (6g par défaut).
+#   - facultatif : variable Actions MEM_LIMIT (6g par défaut).
 name: Déploiement
 
 on:
@@ -48,19 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Écrire .env
-        env:
-          GPU_UUID: ${{ vars.GPU_UUID }}
-          MEM_LIMIT: ${{ vars.MEM_LIMIT || '6g' }}
-        run: |
-          if [ -z "$GPU_UUID" ]; then
-            echo "::error::Variable GPU_UUID absente (Settings > Secrets and variables > Actions > Variables)"
-            exit 1
-          fi
-          printf 'GPU_UUID=%s\nMEM_LIMIT=%s\n' "$GPU_UUID" "$MEM_LIMIT" > .env
-
       - name: Construire et démarrer
         run: make prod-up
+        env:
+          MEM_LIMIT: ${{ vars.MEM_LIMIT || '6g' }}
 
       - name: Attendre que le conteneur soit sain
         run: |
@@ -76,16 +66,14 @@ jobs:
           exit 1
 
       - name: Vérifier le GPU
-        # Le conteneur ne doit voir qu'une carte : celle de GPU_UUID.
+        # Le conteneur doit voir exactement une carte.
         run: |
           gpus=$(make -s prod-gpu-check)
           echo "$gpus"
-          if [ "$(echo "$gpus" | grep -c '^GPU ')" -ne 1 ] || ! echo "$gpus" | grep -q "$GPU_UUID"; then
-            echo "::error::Le conteneur doit voir exactement la carte $GPU_UUID"
+          if [ "$(echo "$gpus" | grep -c '^GPU ')" -ne 1 ]; then
+            echo "::error::Le conteneur doit voir exactement une carte"
             exit 1
           fi
-        env:
-          GPU_UUID: ${{ vars.GPU_UUID }}
 
       - name: Nettoyer les anciennes images
         if: always()

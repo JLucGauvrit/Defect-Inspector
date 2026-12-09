@@ -19,7 +19,7 @@ Sans Docker : `pip install -r requirements.txt`, puis
 
 ```bash
 docker network create caddy        # une seule fois, si absent
-cp .env.example .env               # renseigner GPU_UUID (nvidia-smi -L)
+cp .env.example .env               # facultatif : MEM_LIMIT (6g par défaut)
 make prod-up
 make prod-logs
 make prod-gpu-check                # doit lister uniquement la RTX 2060 SUPER
@@ -32,9 +32,9 @@ Le bloc Caddy à ajouter est dans `Caddyfile.snippet` (defect.gvrt.fr).
 
 `.github/workflows/deploy.yml` : à chaque push sur `main`, les tests tournent sur un runner GitHub,
 puis le runner auto-hébergé du homelab lance `make prod-up`, attend que le conteneur soit sain
-et vérifie qu'il ne voit que la carte `GPU_UUID`. Lancement manuel possible (onglet Actions).
+et vérifie qu'il voit exactement une carte (la seule de la VM). Lancement manuel possible (onglet Actions).
 
-Prérequis sur le dépôt : variable Actions `GPU_UUID` (et `MEM_LIMIT` si autre que 6g).
+Prérequis sur le dépôt : aucun (variable Actions `MEM_LIMIT` seulement si autre que 6g).
 Prérequis sur l'hôte du runner : Docker + compose v2, make, NVIDIA Container Toolkit,
 réseau `caddy`, utilisateur du runner autorisé à lancer docker.
 

@@ -20,7 +20,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              device_ids: ["${GPU_UUID:?GPU_UUID manquant dans .env (nvidia-smi -L)}"]
+              count: 1   # la VM du homelab n'a qu'une carte
               capabilities: [gpu]
     mem_limit: ${MEM_LIMIT:-6g}
     read_only: true
