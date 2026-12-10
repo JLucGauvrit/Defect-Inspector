@@ -1,6 +1,7 @@
 # Dev en local, avec le GPU de la machine. Toute modification dans backend/ ou frontend/ reconstruit le service concerné.
 #   docker compose up --build --watch                     -> http://127.0.0.1:7860 (API : http://127.0.0.1:8000/docs)
 #   INSPECTOR_FAKE=1 docker compose up --build --watch    -> détecteurs factices
+#   docker compose run --rm --build prepare-data --categories metal_nut screw carpet  -> données MVTec AD dans ./data
 name: defect-inspector-dev
 
 services:
@@ -10,9 +11,11 @@ services:
       target: dev
     environment:
       INSPECTOR_FAKE: ${INSPECTOR_FAKE:-0}
+      INSPECTOR_DATA_DIR: /data/datasets
     volumes:
       - weights:/data/weights
       - hf-cache:/data/hf
+      - ./data:/data/datasets   # hors de ./backend : pas de rebuild Watch à chaque image écrite
     ports:
       - "8000:8000"
     deploy:
@@ -42,6 +45,26 @@ services:
       watch:
         - action: rebuild
           path: ./frontend
+
+  # Préparation de MVTec AD (backend/scripts/prepare_data.py), lancée à la demande, jamais par `up`.
+  # Le découpage (backend/configs/splits) et les exemples Gradio sont écrits dans le dépôt.
+  prepare-data:
+    profiles: [tools]
+    build:
+      context: backend
+      target: dev
+    environment:
+      INSPECTOR_DATA_DIR: /data/datasets
+      HF_HOME: /data/hf
+    volumes:
+      - ./data:/data/datasets
+      - hf-cache:/data/hf
+      - ./backend/configs:/workspace/configs
+      - ./frontend/app/examples:/examples
+    entrypoint: ["python", "scripts/prepare_data.py", "--examples-dir", "/examples"]
+    command: ["--categories", "metal_nut", "screw", "carpet"]
+    healthcheck:
+      disable: true
 
 volumes:
   weights:

@@ -8,3 +8,6 @@ venv/
 
 # Documentation générée par Doxygen (publiée par .github/workflows/docs.yml)
 docs/html/
+
+# Données préparées par backend/scripts/prepare_data.py (INSPECTOR_DATA_DIR par défaut)
+/data/
