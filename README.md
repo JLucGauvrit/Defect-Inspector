@@ -107,9 +107,12 @@ make prod-down
 L'UI écoute sur le port 7860 de la VM. Son exposition au-delà de la VM ne relève pas de ce dépôt.
 `MEM_LIMIT` (6g par défaut) limite la mémoire de l'api.
 
-### Déploiement continu
+### Intégration et déploiement continus
 
-`.github/workflows/deploy.yml` : à chaque push sur `main`, les tests des deux services tournent sur un
+`.github/workflows/tests.yml` : à chaque push sur `dev` (fusions comprises) et pour chaque pull request
+vers `dev`, les tests des deux services tournent sur un runner GitHub, sans déploiement.
+
+`.github/workflows/deploy.yml` : à chaque push sur `main`, les mêmes tests (`tests.yml`) tournent sur un
 runner GitHub, puis le runner auto-hébergé du homelab lance `make prod-up`, attend que `api` et `ui`
 soient sains et vérifie que l'api voit exactement une carte. Lancement manuel possible (onglet Actions).
 
