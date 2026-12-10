@@ -104,7 +104,12 @@ def build() -> None:
         return None, None, None, "", "", "", {}, None, "Image"
 
     outs = [out_img, verdict, score, latency, used, details]
-    run.click(analyze, [image, category, model, threshold, view], outs + [state])
-    threshold.change(refresh, [state, threshold, view], [*outs])
-    view.change(refresh, [state, threshold, view], [*outs])
-    clear.click(reset, None, [image, out_img, verdict, score, latency, used, details, state, view])
+    run.click(analyze, [image, category, model, threshold, view], outs + [state], api_visibility="private")
+    threshold.change(refresh, [state, threshold, view], [*outs], api_visibility="private")
+    view.change(refresh, [state, threshold, view], [*outs], api_visibility="private")
+    clear.click(
+        reset,
+        None,
+        [image, out_img, verdict, score, latency, used, details, state, view],
+        api_visibility="private",
+    )
