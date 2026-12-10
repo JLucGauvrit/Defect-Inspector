@@ -10,7 +10,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Hors Docker : `cd backend && pytest` (config dans `backend/pyproject.toml`), `cd frontend && pytest`. Le back se teste sans torch.
 - Données : `cd backend && python scripts/prepare_data.py --categories metal_nut screw carpet` (ou `docker compose run --rm --build prepare-data ...`, `make data`). Écrit `data/mvtec/<cat>/` (racine du dépôt, `INSPECTOR_DATA_DIR`), `backend/configs/splits/<cat>.json` et `frontend/app/examples/<cat>/`.
 - `make prod-up | prod-logs | prod-down | gpu-check` (fichier `docker-compose.prod.yaml`)
-- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : tests back et front (ubuntu-latest) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`, attente que `defect-inspector-api` et `defect-inspector-ui` soient sains, `gpu-check`. `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
+- CI : `.github/workflows/tests.yml`, tests back et front (ubuntu-latest, `INSPECTOR_FAKE=1`) à chaque push sur `dev` (fusions comprises) et pour chaque pull request vers `dev`.
+- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : `tests.yml` (appelé via `workflow_call`) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`, attente que `defect-inspector-api` et `defect-inspector-ui` soient sains, `gpu-check`. `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
 
 ## Architecture
 
