@@ -1,22 +1,20 @@
-# Dev en local, avec le GPU de la machine. Code monté, rechargement auto des deux services.
-#   docker compose up --build                     -> http://127.0.0.1:7860 (API : http://127.0.0.1:8000/docs)
-#   INSPECTOR_FAKE=1 docker compose up --build    -> détecteurs factices
+# Dev en local, avec le GPU de la machine. Toute modification dans backend/ ou frontend/ reconstruit le service concerné.
+#   docker compose up --build --watch                     -> http://127.0.0.1:7860 (API : http://127.0.0.1:8000/docs)
+#   INSPECTOR_FAKE=1 docker compose up --build --watch    -> détecteurs factices
 name: defect-inspector-dev
 
 services:
-  api:
+  backend:
     build:
       context: backend
       target: dev
     environment:
       INSPECTOR_FAKE: ${INSPECTOR_FAKE:-0}
-      WATCHFILES_FORCE_POLLING: "true"   # bind mount Windows : pas d'événements fichiers
     volumes:
-      - ./backend:/workspace
       - weights:/data/weights
       - hf-cache:/data/hf
     ports:
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     deploy:
       resources:
         reservations:
@@ -24,20 +22,26 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    develop:
+      watch:
+        - action: rebuild
+          path: ./backend
 
-  ui:
+  gradio:
     build:
       context: frontend
       target: dev
     environment:
-      INSPECTOR_API_URL: http://api:8000
-    volumes:
-      - ./frontend:/workspace
+      INSPECTOR_API_URL: http://backend:8000
     ports:
       - "127.0.0.1:7860:7860"
     depends_on:
-      api:
+      backend:
         condition: service_healthy
+    develop:
+      watch:
+        - action: rebuild
+          path: ./frontend
 
 volumes:
   weights:

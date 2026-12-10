@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commandes
 
-- `docker compose up --build` (ou `make dev`) : `api` + `ui` en local avec le GPU (`count: 1`), code monté, rechargement auto. Sans `INSPECTOR_FAKE=1` devant, le registre est vide (pas encore de `inspector.detectors`) : l'UI démarre sans modèle. `make` n'est pas installé sur le poste Windows de dev.
+- `docker compose up --build --watch` (ou `make dev`) : `backend` + `gradio` en local avec le GPU (`count: 1`), Compose Watch : toute modification dans `backend/` (ou `frontend/`) reconstruit l'image du service et recrée son conteneur. Sans `INSPECTOR_FAKE=1` devant, le registre est vide (pas encore de `inspector.detectors`) : l'UI démarre sans modèle. `make` n'est pas installé sur le poste Windows de dev.
 - Poste de dev : Windows, Docker Desktop, une seule carte GeForce MX350 (Pascal sm_61, 2 Go, ~1,5 Go libres). torch 2.14.1+cu126 y tourne (le wheel embarque sm_60, compatible). Prod : une RTX 2060 SUPER (sm_75). Un modèle qui tient en prod peut manquer de VRAM en dev.
-- `make test` : pytest des deux services ; un seul test : `docker compose run --rm --no-deps -e INSPECTOR_FAKE=1 api pytest tests/test_core.py::test_cycle_rejected`
+- `make test` : pytest des deux services ; un seul test : `docker compose run --rm --build --no-deps -e INSPECTOR_FAKE=1 backend pytest tests/test_core.py::test_cycle_rejected`
 - Hors Docker : `cd backend && pytest` (config dans `backend/pyproject.toml`), `cd frontend && pytest`. Le back se teste sans torch.
 - `make prod-up | prod-logs | prod-down | gpu-check` (fichier `docker-compose.prod.yaml`)
 - CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : tests back et front (ubuntu-latest) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`, attente que `defect-inspector-api` et `defect-inspector-ui` soient sains, `gpu-check`. `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
@@ -25,7 +25,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Pièges
 
-- Bind mount Windows : pas d'événements fichiers dans les conteneurs. `WATCHFILES_FORCE_POLLING=true` (compose dev) fait marcher `uvicorn --reload` ; le rechargement Gradio fonctionne sans réglage.
+- Dev sans bind mount du code : Compose ignore les règles `develop.watch` sur un chemin déjà monté. Le code est copié dans l'image dev (`COPY . .`) ; sans `--watch`, les modifications ne sont pas vues. `docker compose run` utilise le code de l'image : passer `--build`.
 - `make prod-up` passe `--remove-orphans` : sans ça, l'ancien conteneur unique `defect-inspector` garde le port 7860 et `ui` ne démarre pas.
 - Le registre est global au processus : `backend/tests/test_api.py` le vide avant de démarrer l'app (le lifespan réenregistre les factices). `test_api.py` importe l'aide `chain` depuis `test_core.py`.
 - L'avertissement `StarletteDeprecationWarning` (httpx dans `TestClient`) vient de FastAPI, pas du code.
