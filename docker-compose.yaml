@@ -1,4 +1,5 @@
-# Dev en local, avec le GPU de la machine. Toute modification dans backend/ ou frontend/ reconstruit le service concerné.
+# Dev en local, avec le GPU de la machine. Compose Watch copie toute modification de backend/ ou frontend/ dans le
+# conteneur, rechargé à chaud (uvicorn --reload, gradio dev.py) ; Dockerfile ou requirements*.txt -> rebuild.
 #   docker compose up --build --watch                     -> http://127.0.0.1:7860 (API : http://127.0.0.1:8000/docs)
 #   INSPECTOR_FAKE=1 docker compose up --build --watch    -> détecteurs factices
 #   docker compose run --rm --build prepare-data --categories metal_nut screw carpet  -> données MVTec AD dans ./data
@@ -15,7 +16,7 @@ services:
     volumes:
       - weights:/data/weights
       - hf-cache:/data/hf
-      - ./data:/data/datasets   # hors de ./backend : pas de rebuild Watch à chaque image écrite
+      - ./data:/data/datasets   # hors de ./backend : Watch ne copie pas chaque image écrite
     ports:
       - "8000:8000"
     deploy:
@@ -27,8 +28,16 @@ services:
               capabilities: [gpu]
     develop:
       watch:
-        - action: rebuild
+        - action: sync
           path: ./backend
+          target: /workspace
+          ignore: [Dockerfile, requirements.txt, requirements-dev.txt]
+        - action: rebuild
+          path: ./backend/Dockerfile
+        - action: rebuild
+          path: ./backend/requirements.txt
+        - action: rebuild
+          path: ./backend/requirements-dev.txt
 
   gradio:
     build:
@@ -43,8 +52,16 @@ services:
         condition: service_healthy
     develop:
       watch:
-        - action: rebuild
+        - action: sync
           path: ./frontend
+          target: /workspace
+          ignore: [Dockerfile, requirements.txt, requirements-dev.txt]
+        - action: rebuild
+          path: ./frontend/Dockerfile
+        - action: rebuild
+          path: ./frontend/requirements.txt
+        - action: rebuild
+          path: ./frontend/requirements-dev.txt
 
   # Préparation de MVTec AD (backend/scripts/prepare_data.py), lancée à la demande, jamais par `up`.
   # Le découpage (backend/configs/splits) et les exemples Gradio sont écrits dans le dépôt.
