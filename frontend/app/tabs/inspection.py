@@ -1,6 +1,8 @@
 """Onglet Inspection : une image, un modèle, un verdict."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import gradio as gr
 
 from app.common import (EXAMPLES_DIR, MVTEC_CATEGORIES, clamp01, draw_boxes, ensure_rgb,
@@ -54,6 +56,15 @@ def _details(res: Result | None, threshold: float, image) -> dict:
     }
 
 
+def example_rows() -> list[list[str]]:
+    """!Exemples Gradio : [chemin, catégorie] pour chaque image de app/examples/<cat>/.
+
+    Le nom du sous-dossier donne la catégorie ; une image hors d'un dossier de catégorie est ignorée.
+    """
+    files = sorted(p for p in EXAMPLES_DIR.glob("*/*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
+    return [[str(p), p.parent.name] for p in files if p.parent.name in MVTEC_CATEGORIES]
+
+
 def build() -> None:
     models = model_names()
     with gr.Row():
@@ -65,9 +76,11 @@ def build() -> None:
             with gr.Row():
                 clear = gr.Button("Effacer")
                 run = gr.Button("Analyser", variant="primary")
-            files = sorted(p for p in EXAMPLES_DIR.glob("*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
-            if files:
-                gr.Examples([[str(p)] for p in files], inputs=[image], label="Exemples")
+            examples = example_rows()
+            if examples:
+                gr.Examples(examples, inputs=[image, category], label="Exemples (MVTec AD, holdout)",
+                            example_labels=[f"{cat} · {Path(p).stem}" for p, cat in examples],
+                            api_visibility="private")
         with gr.Column():
             out_img = gr.Image(label="Résultat", interactive=False)
             view = gr.Radio(VIEWS, value="Image", label="Affichage")
@@ -104,7 +117,12 @@ def build() -> None:
         return None, None, None, "", "", "", {}, None, "Image"
 
     outs = [out_img, verdict, score, latency, used, details]
-    run.click(analyze, [image, category, model, threshold, view], outs + [state])
-    threshold.change(refresh, [state, threshold, view], [*outs])
-    view.change(refresh, [state, threshold, view], [*outs])
-    clear.click(reset, None, [image, out_img, verdict, score, latency, used, details, state, view])
+    run.click(analyze, [image, category, model, threshold, view], outs + [state], api_visibility="private")
+    threshold.change(refresh, [state, threshold, view], [*outs], api_visibility="private")
+    view.change(refresh, [state, threshold, view], [*outs], api_visibility="private")
+    clear.click(
+        reset,
+        None,
+        [image, out_img, verdict, score, latency, used, details, state, view],
+        api_visibility="private",
+    )

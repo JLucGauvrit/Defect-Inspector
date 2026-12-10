@@ -60,7 +60,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install -r /tmp/requirements-dev.txt
 WORKDIR /workspace
 ENV PYTHONPATH=/workspace/src
-# Le code est monté en volume (voir docker-compose.yaml)
+# Code copié dans l'image, puis tenu à jour par `docker compose up --watch` (voir docker-compose.yaml)
+COPY . .
 CMD ["uvicorn", "inspector.api.app:app", "--host", "0.0.0.0", "--port", "8000", \
      "--reload", "--reload-dir", "/workspace/src"]
 

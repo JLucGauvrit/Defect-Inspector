@@ -76,4 +76,9 @@ def build() -> None:
             yield out(_banner(f"Analyse en cours : {done}/{total}"))
         yield out(_banner(f"{defects} modèles sur {total} détectent un défaut"))
 
-    go.click(compare, [image, category], [banner] + [c for t in zip(heads, imgs, verdicts) for c in t])
+    go.click(
+        compare,
+        [image, category],
+        [banner] + [c for t in zip(heads, imgs, verdicts) for c in t],
+        api_visibility="private",
+    )

@@ -3,6 +3,7 @@
 
 ############################ base ############################
 FROM python:3.11-slim AS base
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -10,7 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
     GRADIO_ANALYTICS_ENABLED=False \
     GRADIO_SERVER_NAME=0.0.0.0 \
     GRADIO_SERVER_PORT=7860 \
-    INSPECTOR_API_URL=http://api:8000
+    INSPECTOR_API_URL=http://backend:8000
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 EXPOSE 7860
@@ -23,7 +24,8 @@ COPY requirements-dev.txt /tmp/requirements-dev.txt
 RUN pip install -r /tmp/requirements-dev.txt
 WORKDIR /workspace
 ENV PYTHONPATH=/workspace
-# Le code est monté en volume (voir docker-compose.yaml)
+# Code copié dans l'image, puis tenu à jour par `docker compose up --watch` (voir docker-compose.yaml)
+COPY . .
 CMD ["gradio", "dev.py", "--demo-name", "demo"]
 
 ############################ prod ############################

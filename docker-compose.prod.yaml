@@ -1,6 +1,4 @@
-# Prod sur la VM du homelab. Seule l'UI publie un port (7860) ; l'API reste interne
-# au réseau du projet. L'exposition au-delà de la VM est gérée hors de ce projet.
-#   docker compose -f docker-compose.prod.yaml up -d --build --remove-orphans
+# docker compose -f docker-compose.prod.yaml up -d --build --remove-orphans
 name: defect-inspector
 
 x-hardening: &hardening
@@ -32,7 +30,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              count: 1   # la VM du homelab n'a qu'une carte
+              count: 1 
               capabilities: [gpu]
     mem_limit: ${MEM_LIMIT:-6g}
     volumes:

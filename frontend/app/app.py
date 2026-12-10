@@ -33,7 +33,10 @@ def build_demo() -> gr.Blocks:
     return demo
 
 
+## Pied de page sans le lien « Utiliser via API » : aucun endpoint n'est public.
+FOOTER_LINKS = ["gradio", "settings"]
+
 demo = build_demo()
 
 if __name__ == "__main__":
-    demo.launch(server_name="0.0.0.0", server_port=7860)
+    demo.launch(server_name="0.0.0.0", server_port=7860, footer_links=FOOTER_LINKS)
