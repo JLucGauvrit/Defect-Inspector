@@ -22,6 +22,7 @@ Deux services Docker :
 | `backend/src/inspector/pipeline/graph.py` | Graphe de pipeline JSON (schéma v1) et son exécuteur. |
 | `backend/src/inspector/bootstrap.py` | Enregistrement des détecteurs au démarrage de l'API. |
 | `backend/src/inspector/benchmark.py` | Lecture de `results/benchmark.json`. |
+| `backend/src/inspector/data/mvtec.py` | MVTec AD depuis l'export FiftyOne Voxel51/mvtec-ad : format MVTec standard, découpage val / holdout. Appelé par `backend/scripts/prepare_data.py`. |
 | `backend/src/inspector/api/app.py` | Routes FastAPI : `/health`, `/models`, `/infer`, `/pipeline/run`, `/benchmark`. |
 | `backend/src/inspector/api/schemas.py` | Schémas JSON de l'API et encodage de la heatmap (PNG 8 bits). |
 | `frontend/app/client.py` | Client HTTP de l'API : seul lien entre l'interface et les modèles. |
@@ -40,6 +41,13 @@ Deux services Docker :
    les fonctions de `app/common.py`.
 
 L'onglet Benchmark ne fait aucun calcul : l'API relit `results/benchmark.json`.
+
+## Données
+
+`backend/scripts/prepare_data.py --categories ...` télécharge les catégories demandées dans
+`INSPECTOR_DATA_DIR/mvtec/` (format lu par Anomalib) et coupe le test en `val` (seuils, images de
+défauts pour YOLO) et `holdout` (benchmark final), découpage commité dans `backend/configs/splits/`.
+MVTec AD est sous licence CC BY-NC-SA 4.0 : usage non commercial.
 
 ## Lancer l'application
 

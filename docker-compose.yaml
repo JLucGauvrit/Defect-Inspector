@@ -1,22 +1,24 @@
-# Dev en local, avec le GPU de la machine. Code monté, rechargement auto des deux services.
-#   docker compose up --build                     -> http://127.0.0.1:7860 (API : http://127.0.0.1:8000/docs)
-#   INSPECTOR_FAKE=1 docker compose up --build    -> détecteurs factices
+# Dev en local, avec le GPU de la machine. Compose Watch copie toute modification de backend/ ou frontend/ dans le
+# conteneur, rechargé à chaud (uvicorn --reload, gradio dev.py) ; Dockerfile ou requirements*.txt -> rebuild.
+#   docker compose up --build --watch                     -> http://127.0.0.1:7860 (API : http://127.0.0.1:8000/docs)
+#   INSPECTOR_FAKE=1 docker compose up --build --watch    -> détecteurs factices
+#   docker compose run --rm --build prepare-data --categories metal_nut screw carpet  -> données MVTec AD dans ./data
 name: defect-inspector-dev
 
 services:
-  api:
+  backend:
     build:
       context: backend
       target: dev
     environment:
       INSPECTOR_FAKE: ${INSPECTOR_FAKE:-0}
-      WATCHFILES_FORCE_POLLING: "true"   # bind mount Windows : pas d'événements fichiers
+      INSPECTOR_DATA_DIR: /data/datasets
     volumes:
-      - ./backend:/workspace
       - weights:/data/weights
       - hf-cache:/data/hf
+      - ./data:/data/datasets   # hors de ./backend : Watch ne copie pas chaque image écrite
     ports:
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     deploy:
       resources:
         reservations:
@@ -24,20 +26,62 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    develop:
+      watch:
+        - action: sync
+          path: ./backend
+          target: /workspace
+          ignore: [Dockerfile, requirements.txt, requirements-dev.txt]
+        - action: rebuild
+          path: ./backend/Dockerfile
+        - action: rebuild
+          path: ./backend/requirements.txt
+        - action: rebuild
+          path: ./backend/requirements-dev.txt
 
-  ui:
+  gradio:
     build:
       context: frontend
       target: dev
     environment:
-      INSPECTOR_API_URL: http://api:8000
-    volumes:
-      - ./frontend:/workspace
+      INSPECTOR_API_URL: http://backend:8000
     ports:
       - "127.0.0.1:7860:7860"
     depends_on:
-      api:
+      backend:
         condition: service_healthy
+    develop:
+      watch:
+        - action: sync
+          path: ./frontend
+          target: /workspace
+          ignore: [Dockerfile, requirements.txt, requirements-dev.txt]
+        - action: rebuild
+          path: ./frontend/Dockerfile
+        - action: rebuild
+          path: ./frontend/requirements.txt
+        - action: rebuild
+          path: ./frontend/requirements-dev.txt
+
+  # Préparation de MVTec AD (backend/scripts/prepare_data.py), lancée à la demande, jamais par `up`.
+  # Le découpage (backend/configs/splits) et les exemples Gradio sont écrits dans le dépôt.
+  prepare-data:
+    profiles: [tools]
+    build:
+      context: backend
+      target: dev
+    environment:
+      INSPECTOR_DATA_DIR: /data/datasets
+      HF_HOME: /data/hf
+    volumes:
+      - ./data:/data/datasets
+      - hf-cache:/data/hf
+      - ./backend/configs:/workspace/configs
+      - ./frontend/app/examples:/examples
+    entrypoint: ["python", "scripts/prepare_data.py", "--examples-dir", "/examples"]
+    command: ["--categories", "metal_nut", "screw", "carpet"]
+    healthcheck:
+      disable: true
 
 volumes:
   weights:

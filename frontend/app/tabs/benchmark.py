@@ -77,7 +77,7 @@ def build(demo: gr.Blocks) -> None:
                 t, b, s)
 
     outs = [msg, dataset, table, bar, scatter]
-    reload_btn.click(update, [dataset, hardware], outs)
-    dataset.input(update, [dataset, hardware], outs)
-    hardware.input(update, [dataset, hardware], outs)
-    demo.load(update, [dataset, hardware], outs)
+    reload_btn.click(update, [dataset, hardware], outs, api_visibility="private")
+    dataset.input(update, [dataset, hardware], outs, api_visibility="private")
+    hardware.input(update, [dataset, hardware], outs, api_visibility="private")
+    demo.load(update, [dataset, hardware], outs, api_visibility="private")

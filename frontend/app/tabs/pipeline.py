@@ -87,9 +87,9 @@ def build(demo: gr.Blocks) -> None:
 
     cfg = [detector, threshold, use_clf, classifier, output]
     for c in cfg:
-        c.change(refresh, cfg, [graph_json, download])
+        c.change(refresh, cfg, [graph_json, download], api_visibility="private")
 
-    demo.load(refresh, cfg, [graph_json, download])
+    demo.load(refresh, cfg, [graph_json, download], api_visibility="private")
 
     def execute(img, cat, det, thr, clf_on, clf, out):
         img = ensure_rgb(img)
@@ -106,4 +106,4 @@ def build(demo: gr.Blocks) -> None:
         steps = [{k: v for k, v in st.items()} for st in r["steps"]]
         return shown, label, {"verdict_final": "KO" if r["is_defect"] else "OK", "etapes": steps}
 
-    run.click(execute, [image, category] + cfg, [out_img, verdict, trace])
+    run.click(execute, [image, category] + cfg, [out_img, verdict, trace], api_visibility="private")
