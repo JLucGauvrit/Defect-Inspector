@@ -1,0 +1,8 @@
+# Lint des deux services : `ruff check backend frontend`.
+# Règles explicites (celles de ruff par défaut jusqu'à 0.16) : les versions récentes de ruff activent
+# beaucoup plus de règles par défaut, ce qui changerait le résultat selon la version installée.
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = ["E4", "E7", "E9", "F"]

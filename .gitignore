@@ -11,3 +11,6 @@ docs/html/
 
 # Données préparées par backend/scripts/prepare_data.py (INSPECTOR_DATA_DIR par défaut)
 /data/
+
+# Poids entraînés hors Docker (INSPECTOR_WEIGHTS_DIR par défaut)
+/weights/

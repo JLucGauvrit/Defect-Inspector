@@ -8,14 +8,16 @@ log = logging.getLogger("inspector")
 
 
 def setup() -> None:
-    """Remplit le registre : détecteurs factices si `INSPECTOR_FAKE=1`, sinon `inspector.detectors`."""
+    """Remplit le registre : détecteurs factices si `INSPECTOR_FAKE=1`, sinon ceux de `inspector.detectors`
+    qui ont des poids (voir `inspector.detectors.register_available`)."""
     if os.environ.get("INSPECTOR_FAKE") == "1":
         from inspector.core.fake import register_fakes
 
         register_fakes()
         log.warning("INSPECTOR_FAKE=1 : détecteurs factices, aucune valeur n'est réelle.")
         return
-    try:
-        import inspector.detectors  # noqa: F401  (les détecteurs s'enregistrent à l'import)
-    except ImportError:
-        log.warning("Aucun module inspector.detectors trouvé : registre vide.")
+    from inspector.detectors import register_available
+
+    names = register_available()
+    if not names:
+        log.warning("Aucun détecteur enregistré (poids absents) : lance make train.")

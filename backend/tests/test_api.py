@@ -100,3 +100,47 @@ def test_benchmark_missing(client, monkeypatch, tmp_path):
     monkeypatch.setenv("INSPECTOR_BENCHMARK_PATH", str(tmp_path / "absent.json"))
     body = client.get("/benchmark").json()
     assert body["rows"] == [] and "introuvable" in body["message"]
+
+
+def test_health_503_without_models(client, monkeypatch):
+    """Hors factices, une API sans modèle n'est pas saine : la CD ne passe pas au vert."""
+    monkeypatch.setenv("INSPECTOR_FAKE", "0")
+    monkeypatch.setattr(registry, "_FACTORIES", {})
+    r = client.get("/health")
+    assert r.status_code == 503 and r.json()["models"] == 0 and "make train" in r.json()["detail"]
+
+
+def test_health_ok_with_fakes_even_without_weights(client):
+    assert client.get("/health").status_code == 200
+
+
+def test_categories_fake_lists_all_splits(client):
+    """Les factices n'ont pas de poids : toutes les catégories découpées sont utilisables."""
+    assert {"metal_nut", "screw", "carpet"} <= set(client.get("/categories").json())
+
+
+def test_categories_need_weights(client, monkeypatch, tmp_path):
+    from inspector import weights
+
+    monkeypatch.setenv("INSPECTOR_WEIGHTS_DIR", str(tmp_path))
+    monkeypatch.setattr(registry, "_FACTORIES", {"patchcore": object})
+    weights.write_meta("patchcore", "screw", library="t", library_version=None, threshold=0.5, val_metrics={})
+    weights.write_meta("patchcore", "bottle", library="t", library_version=None, threshold=0.5,
+                       val_metrics={})  # poids sans découpage : ignorés
+    assert client.get("/categories").json() == ["screw"]
+    monkeypatch.setitem(registry._FACTORIES, "clipstral", object)  # sans poids : toutes les catégories
+    assert "carpet" in client.get("/categories").json()
+
+
+def test_infer_missing_weights_is_clear(client, monkeypatch, tmp_path):
+    from inspector.detectors.base import CategoryDetector
+
+    class NoWeights(CategoryDetector):
+        name, family = "patchcore", "Banque de mémoire"
+
+    monkeypatch.setenv("INSPECTOR_WEIGHTS_DIR", str(tmp_path))
+    monkeypatch.setitem(registry._FACTORIES, "patchcore", NoWeights)
+    r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
+                    data={"model": "patchcore", "category": "screw"})
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Poids absents pour patchcore/screw : lance make train"

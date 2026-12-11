@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import gradio as gr
 
-from app.common import MVTEC_CATEGORIES, ensure_rgb, overlay, user_error
-from app.client import ApiError, api, model_names
+from app.common import category_dropdown, ensure_rgb, overlay, user_error
+from app.client import ApiError, api, category_names, model_names
 
 N_CARDS = 4
 
@@ -25,7 +25,7 @@ def build() -> None:
     with gr.Row():
         image = gr.Image(label="Image d'entrée", type="numpy", sources=["upload", "clipboard"])
         with gr.Column():
-            category = gr.Dropdown(MVTEC_CATEGORIES, value=MVTEC_CATEGORIES[0], label="Catégorie MVTec")
+            category = category_dropdown(category_names())
             go = gr.Button("Comparer les modèles", variant="primary")
     banner = gr.Markdown(_banner("Aucune comparaison lancée."))
 

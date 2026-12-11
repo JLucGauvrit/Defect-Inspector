@@ -110,6 +110,10 @@ class ApiClient:
         body["result"] = _result(body["result"]) if body.get("result") else None
         return body
 
+    def categories(self) -> list[str]:
+        """Catégories MVTec utilisables (découpage présent et poids d'au moins un modèle)."""
+        return list(self._call("GET", "/categories"))
+
     def benchmark(self) -> tuple[list[dict], str]:
         """(lignes, message) de results/benchmark.json ; message vide si tout va bien."""
         body = self._call("GET", "/benchmark")
@@ -126,5 +130,13 @@ def model_names() -> list[str]:
     """Noms des modèles, ou liste vide si l'API ne répond pas (l'interface démarre quand même)."""
     try:
         return [m.name for m in api().models()]
+    except ApiError:
+        return []
+
+
+def category_names() -> list[str]:
+    """Catégories utilisables, ou liste vide si l'API ne répond pas (l'interface démarre quand même)."""
+    try:
+        return api().categories()
     except ApiError:
         return []

@@ -21,9 +21,14 @@ Deux services Docker :
 | `backend/src/inspector/core/fake.py` | Détecteurs factices reproductibles (`INSPECTOR_FAKE=1`). |
 | `backend/src/inspector/pipeline/graph.py` | Graphe de pipeline JSON (schéma v1) et son exécuteur. |
 | `backend/src/inspector/bootstrap.py` | Enregistrement des détecteurs au démarrage de l'API. |
+| `backend/src/inspector/detectors/__init__.py` | Liste des détecteurs réels ; `register_available` n'enregistre que ceux qui ont des poids (Clipstral excepté). |
+| `backend/src/inspector/detectors/base.py` | `CategoryDetector` : poids chargés par catégorie au premier `predict`, latence de l'inférence seule, libération de la VRAM. |
+| `backend/src/inspector/weights.py` | Poids sous `INSPECTOR_WEIGHTS_DIR/<modèle>/<catégorie>/` et leur `meta.json` (version, date, seuil, métriques val). |
+| `backend/src/inspector/calibration.py` | Seuil de décision calibré sur val (F1 maximal). |
+| `backend/src/inspector/data/splits.py` | Lecture des données préparées et du découpage ; garde-fou contre le holdout. |
 | `backend/src/inspector/benchmark.py` | Lecture de `results/benchmark.json`. |
 | `backend/src/inspector/data/mvtec.py` | MVTec AD depuis l'export FiftyOne Voxel51/mvtec-ad : format MVTec standard, découpage val / holdout. Appelé par `backend/scripts/prepare_data.py`. |
-| `backend/src/inspector/api/app.py` | Routes FastAPI : `/health`, `/models`, `/infer`, `/pipeline/run`, `/benchmark`. |
+| `backend/src/inspector/api/app.py` | Routes FastAPI : `/health`, `/models`, `/categories`, `/infer`, `/pipeline/run`, `/benchmark`. |
 | `backend/src/inspector/api/schemas.py` | Schémas JSON de l'API et encodage de la heatmap (PNG 8 bits). |
 | `frontend/app/client.py` | Client HTTP de l'API : seul lien entre l'interface et les modèles. |
 | `frontend/app/app.py` | Assemblage de l'interface Gradio. |
@@ -42,6 +47,20 @@ Deux services Docker :
 
 L'onglet Benchmark ne fait aucun calcul : l'API relit `results/benchmark.json`.
 
+## Entraînement
+
+`backend/scripts/train.py --model <nom> --categories ...` appelle `scripts/train_<modèle>.py`, qui
+n'utilise que `train` et `val`, écrit les poids sous `INSPECTOR_WEIGHTS_DIR/<modèle>/<catégorie>/`,
+calibre le seuil sur val (F1 maximal) puis écrit `meta.json` en dernier. `make train MODEL=...
+CATEGORIES=...` le lance dans le service Compose `train` (profil `tools`, GPU). Les volumes de poids
+et de cache portent les noms de ceux de la prod : sur la VM, l'api de prod lit directement les poids
+entraînés.
+
+Sans `INSPECTOR_FAKE=1`, un détecteur n'est enregistré que s'il a des poids pour au moins une
+catégorie (Clipstral excepté), et `/health` répond 503 tant qu'aucun n'est enregistré.
+`/categories` donne les catégories qui ont un découpage et qu'au moins un modèle enregistré sait
+traiter ; l'interface en remplit la liste « Catégorie MVTec ».
+
 ## Données
 
 `backend/scripts/prepare_data.py --categories ...` télécharge les catégories demandées dans
@@ -51,6 +70,6 @@ MVTec AD est sous licence CC BY-NC-SA 4.0 : usage non commercial.
 
 ## Lancer l'application
 
-- `docker compose up --build` : les deux services en local avec le GPU, rechargement automatique ;
+- `docker compose up --build --watch` : les deux services en local avec le GPU, rechargement automatique ;
 - `INSPECTOR_FAKE=1` : détecteurs factices, aucune valeur n'est réelle ;
 - documentation interactive de l'API : `http://127.0.0.1:8000/docs` en dev.

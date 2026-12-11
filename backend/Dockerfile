@@ -22,7 +22,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
     UV_PYTHON_INSTALL_DIR=/opt/python \
     VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
-    CUDA_DEVICE_ORDER=PCI_BUS_ID
+    CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    HF_HOME=/data/hf \
+    TORCH_HOME=/data/hf/torch \
+    INSPECTOR_WEIGHTS_DIR=/data/weights \
+    YOLO_CONFIG_DIR=/tmp/ultralytics \
+    MPLCONFIGDIR=/tmp/matplotlib
+# Caches des backbones (HF_HOME, TORCH_HOME) dans le volume hf-cache : la prod est en read_only, sans
+# eux les poids pré-entraînés seraient retéléchargés dans /tmp à chaque démarrage. Ultralytics et
+# matplotlib écrivent leur configuration dans /tmp (tmpfs en prod).
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libgl1 libglib2.0-0 python3-pip \
@@ -49,6 +57,17 @@ COPY requirements.txt /tmp/requirements.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install -r /tmp/requirements.txt
 
+# Détecteurs réels (anomalib, ultralytics, transformers), après torch : torch et torchvision sont
+# passés en contrainte pour qu'aucune dépendance ne remplace le wheel CUDA.
+COPY requirements-ml.txt /tmp/requirements-ml.txt
+RUN --mount=type=cache,target=/root/.cache/uv \
+    printf 'torch==%s+%s\ntorchvision==%s+%s\n' \
+      "${TORCH_VERSION}" "${TORCH_CUDA}" "${TORCHVISION_VERSION}" "${TORCH_CUDA}" > /tmp/torch-constraints.txt \
+    && uv pip install \
+      --extra-index-url https://download.pytorch.org/whl/${TORCH_CUDA} --index-strategy unsafe-best-match \
+      -c /tmp/torch-constraints.txt -r /tmp/requirements-ml.txt \
+    && python -c "import torch; v = torch.__version__; assert v.endswith('+${TORCH_CUDA}'), v; print('torch', v)"
+
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)" || exit 1
@@ -72,10 +91,9 @@ RUN useradd --uid 10001 --create-home --home-dir /home/inspector --shell /usr/sb
     && chown -R inspector:inspector /data
 WORKDIR /app
 ENV PYTHONPATH=/app/src \
-    HOME=/tmp \
-    HF_HOME=/data/hf \
-    INSPECTOR_WEIGHTS_DIR=/data/weights
+    HOME=/tmp
 COPY --chown=inspector:inspector src ./src
+COPY --chown=inspector:inspector configs ./configs
 COPY --chown=inspector:inspector results ./results
 USER inspector
 CMD ["uvicorn", "inspector.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
