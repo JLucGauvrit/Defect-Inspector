@@ -192,7 +192,7 @@ cd frontend && pip install -r requirements.txt && INSPECTOR_API_URL=http://127.0
 | `INSPECTOR_WEIGHTS_REPO` | weights-sync, train | dépôt Hugging Face des poids | `Jihlrook/defect-inspector-weights` |
 | `INSPECTOR_WEIGHTS_REVISION` | weights-sync | révision du dépôt des poids | `main` |
 | `HF_TOKEN` | train | jeton Hugging Face en écriture, pour `make publish-weights` (`.env`) | vide |
-| `MEM_LIMIT` | api (prod) | limite mémoire du conteneur | `6g` |
+| `MEM_LIMIT` | api, weights-sync (prod) | limite mémoire du conteneur | `6g` |
 
 ## Données
 
@@ -316,10 +316,10 @@ make publish-weights MODEL=patchcore CATEGORIES=metal_nut # HF_TOKEN en écritur
 
 À chaque `make prod-up`, le service `weights-sync` démarre avant l'`api` :
 
-1. il télécharge les dossiers dont le `meta.json` publié diffère du local ou manque, d'abord à part puis
-   mis en place d'un seul renommage (jamais de poids partiels) ; les poids entraînés sur place et absents
-   du dépôt sont conservés ;
-2. il charge chaque détecteur pour chaque catégorie, ce qui télécharge dans le volume `hf-cache` les
+1. il télécharge les dossiers absents en local, ou dont le `meta.json` publié a un `trained_at` plus récent, d'abord à part puis
+   mis en place par renommage (jamais de poids partiels) ; des poids entraînés sur place, plus récents que la
+   version publiée ou absents du dépôt, sont conservés (un avertissement invite à les publier) ;
+2. il charge chaque détecteur une fois et prépare chaque catégorie, ce qui télécharge dans le volume `hf-cache` les
    modèles pré-entraînés (backbones, modèle Mistral) et vérifie que les poids se chargent ;
 3. l'`api` démarre ensuite, sans téléchargement au premier appel.
 

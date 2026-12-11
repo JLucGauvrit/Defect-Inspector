@@ -54,11 +54,14 @@ def has_weights(model: str, category: str) -> bool:
 
 
 def categories_with_weights(model: str) -> list[str]:
-    """!Catégories pour lesquelles le modèle a des poids complets, triées."""
+    """!Catégories pour lesquelles le modèle a des poids complets, triées.
+
+    Les dossiers cachés (`.screw.old`, laissés par un remplacement interrompu) ne comptent pas.
+    """
     root = weights_dir() / model
     if not root.is_dir():
         return []
-    return sorted(p.name for p in root.iterdir() if (p / META).is_file())
+    return sorted(p.name for p in root.iterdir() if not p.name.startswith(".") and (p / META).is_file())
 
 
 def require(model: str, category: str) -> Path:

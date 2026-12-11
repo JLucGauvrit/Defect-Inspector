@@ -207,6 +207,14 @@ def test_pipeline_unknown_classifier_checked_before_inference(client, monkeypatc
     [1, 2],
     {"version": 1, "nodes": [{"type": "input"}], "edges": []},
     {"version": 1, "nodes": [{"id": "in", "type": "input"}], "edges": [{"source": "in"}]},
+    {"version": 1, "nodes": [{"id": ["in"], "type": "input"}], "edges": []},
+    {"version": 1, "nodes": [{"id": "in", "type": "input"}], "edges": [{"source": ["in"], "target": "in"}]},
+    {"version": 1, "nodes": [{"id": "in", "type": "input", "params": [1]}], "edges": []},
+    {"version": 1, "nodes": [{"id": "d", "type": "detector", "params": {"model": ["fake"]}}], "edges": []},
+    {"version": 1, "nodes": [{"id": "d", "type": "detector",
+                              "params": {"model": "fake-statistique", "threshold": "0.5"}}], "edges": []},
+    {"version": 1, "nodes": [{"id": "d", "type": "detector",
+                              "params": {"model": "fake-statistique", "threshold": True}}], "edges": []},
 ])
 def test_pipeline_malformed_graph_is_422(client, graph):
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},

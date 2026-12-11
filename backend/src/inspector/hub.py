@@ -5,11 +5,13 @@ Le dépôt de modèles (`INSPECTOR_WEIGHTS_REPO`, public) reproduit l'arborescen
     <modèle>/<catégorie>/meta.json   (+ fichiers de poids propres au modèle)
 
 - `push` (machine d'entraînement, `HF_TOKEN` en écriture) publie les dossiers complets ;
-- `pull` (service `weights-sync` de la prod, sans jeton) télécharge un dossier quand son
-  `meta.json` distant diffère du local ou que le local manque. Un dossier est d'abord téléchargé
-  à part puis mis en place d'un seul renommage : un arrêt brutal ne laisse pas de poids partiels.
-  Les poids locaux absents du dépôt (entraînés sur place) ne sont jamais supprimés ;
-- `warmup` charge chaque détecteur enregistré pour chaque catégorie, ce qui télécharge dans
+- `pull` (service `weights-sync` de la prod, sans jeton) télécharge un dossier quand le local
+  manque, ou quand le `meta.json` publié diffère du local avec un `trained_at` plus récent : des
+  poids entraînés sur place après la dernière publication sont gardés. Un dossier est d'abord
+  téléchargé à part puis mis en place par renommage : un arrêt brutal ne laisse pas de poids
+  partiels (`recover` répare un remplacement interrompu). Les poids locaux absents du dépôt ne
+  sont jamais supprimés ;
+- `warmup` charge chaque détecteur enregistré et prépare chaque catégorie, ce qui télécharge dans
   `HF_HOME` / `TORCH_HOME` les modèles pré-entraînés dont il dépend (backbones, modèle Mistral) et
   vérifie que les poids se chargent, avant que l'api ne démarre.
 
@@ -18,11 +20,13 @@ Lancement : `python -m inspector.hub sync` (prod), `python -m inspector.hub push
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import re
 import shutil
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from inspector import weights
@@ -100,14 +104,20 @@ def _download_folder(repo: str, rev: str, model: str, category: str, dest_root: 
 def remote_pairs(files: list[str]) -> list[tuple[str, str]]:
     """!Couples (modèle, catégorie) complets d'un dépôt : ceux qui ont un meta.json.
     @param files chemins des fichiers du dépôt.
+    @return couples (modèle, catégorie) triés, sans nom caché (commençant par un point).
     """
     return sorted({m.groups() for f in files if (m := _META_PATH.match(f))})
+
+
+def _old(dest: Path) -> Path:
+    """Dossier caché où l'ancienne version de dest attend pendant le remplacement."""
+    return dest.with_name(f".{dest.name}.old")
 
 
 def _install(staged: Path, dest: Path) -> None:
     """Remplace dest par staged (deux renommages ; l'ancien dossier est supprimé ensuite)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    old = dest.with_name(dest.name + ".old")
+    old = _old(dest)
     shutil.rmtree(old, ignore_errors=True)
     if dest.exists():
         os.replace(dest, old)
@@ -115,13 +125,42 @@ def _install(staged: Path, dest: Path) -> None:
     shutil.rmtree(old, ignore_errors=True)
 
 
-def pull(models: list[str] | None = None) -> list[tuple[str, str]]:
-    """!Télécharge les poids du dépôt absents ou différents en local.
+def recover() -> None:
+    """!Répare un remplacement interrompu par un arrêt brutal.
 
+    Un dossier `.<cat>.old` sans `<cat>` reprend sa place ; à côté d'un `<cat>` complet, il est supprimé.
+    """
+    root = weights.weights_dir()
+    if not root.is_dir():
+        return
+    for old in root.glob("*/.*.old"):
+        dest = old.with_name(old.name[1:-len(".old")])
+        if (dest / weights.META).is_file():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            shutil.rmtree(dest, ignore_errors=True)
+            os.replace(old, dest)
+            log.warning("%s/%s : remplacement interrompu, ancienne version restaurée", dest.parent.name, dest.name)
+
+
+def _trained_at(raw: bytes) -> datetime | None:
+    """Date d'entraînement d'un meta.json (UTC si sans fuseau), None si absente ou illisible."""
+    try:
+        value = datetime.fromisoformat(json.loads(raw)["trained_at"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def pull(models: list[str] | None = None) -> list[tuple[str, str]]:
+    """!Télécharge les poids du dépôt absents en local, ou plus récents que les poids locaux.
+
+    Des poids locaux plus récents que ceux publiés (entraînés sur place sans `push`) sont gardés.
     @param models modèles à synchroniser ; tous ceux du dépôt si None.
     @return couples (modèle, catégorie) téléchargés.
     @throws Exception erreur réseau ou dépôt introuvable (à traiter par l'appelant).
     """
+    recover()
     repo, rev = repo_id(), revision()
     pairs = [p for p in remote_pairs(_list_files(repo, rev)) if models is None or p[0] in models]
     staging = weights.weights_dir() / INCOMING
@@ -129,9 +168,17 @@ def pull(models: list[str] | None = None) -> list[tuple[str, str]]:
     for model, category in pairs:
         local_meta = weights.model_dir(model, category) / weights.META
         remote = _remote_meta(repo, rev, model, category)
-        if local_meta.is_file() and local_meta.read_bytes() == remote:
-            log.info("%s/%s : à jour", model, category)
-            continue
+        if local_meta.is_file():
+            local = local_meta.read_bytes()
+            if local == remote:
+                log.info("%s/%s : à jour", model, category)
+                continue
+            mine, theirs = _trained_at(local), _trained_at(remote)
+            if mine is not None and (theirs is None or mine >= theirs):
+                log.warning("%s/%s : poids locaux (%s) plus récents que ceux publiés (%s), conservés. "
+                            "Pour les publier : make publish-weights.", model, category,
+                            mine.isoformat(), theirs.isoformat() if theirs else "date inconnue")
+                continue
         log.info("%s/%s : téléchargement depuis %s@%s", model, category, repo, rev)
         shutil.rmtree(staging, ignore_errors=True)
         _download_folder(repo, rev, model, category, staging)
@@ -144,10 +191,35 @@ def pull(models: list[str] | None = None) -> list[tuple[str, str]]:
     return done
 
 
+def _warm(det, name: str, cats: list[str], failures: list[str]) -> None:
+    """Charge det une fois, prépare chaque catégorie, puis le décharge ; les échecs vont dans failures."""
+    try:
+        det.load()
+    except Exception as exc:
+        log.exception("%s : échec du chargement", name)
+        failures.append(f"{name} : {exc}")
+        cats = []
+    for category in cats:
+        try:
+            det.prepare(category)
+            log.info("%s/%s : prêt", name, category)
+        except Exception as exc:  # une catégorie cassée ne bloque pas les autres
+            log.exception("%s/%s : échec du chargement", name, category)
+            failures.append(f"{name}/{category} : {exc}")
+    try:
+        det.unload()
+    except Exception as exc:
+        log.exception("%s : échec du déchargement", name)
+        failures.append(f"{name} (déchargement) : {exc}")
+
+
 def warmup() -> list[str]:
-    """!Charge chaque détecteur enregistré pour chaque catégorie qu'il sert, puis le décharge.
+    """!Charge chaque détecteur enregistré une fois, prépare chaque catégorie qu'il sert, puis le décharge.
 
     Télécharge ainsi les modèles pré-entraînés manquants et vérifie que les poids se chargent.
+    Un détecteur sans poids obligatoires (`weights.WEIGHTS_OPTIONAL`) et pas encore calibré n'est
+    préparé que pour une catégorie : son modèle est le même pour toutes.
+    Aucune erreur d'un détecteur ne sort d'ici : elle est journalisée et rendue dans la liste.
     @return messages d'échec (vide si tout s'est chargé).
     """
     from inspector.core.registry import get
@@ -155,24 +227,20 @@ def warmup() -> list[str]:
     from inspector.detectors import register_available
     from inspector.detectors.base import CategoryDetector
 
-    failures = []
+    failures: list[str] = []
     for name in register_available():
-        det = get(name)
+        try:
+            det = get(name)
+        except Exception as exc:
+            log.exception("%s : construction impossible", name)
+            failures.append(f"{name} : {exc}")
+            continue
         if not isinstance(det, CategoryDetector):
             continue
         cats = weights.categories_with_weights(name)
-        if name in weights.WEIGHTS_OPTIONAL:
-            cats = splits.split_categories()
-        for category in cats:
-            try:
-                det.load()
-                det.prepare(category)
-                log.info("%s/%s : prêt", name, category)
-            except Exception as exc:  # un modèle cassé ne bloque pas les autres
-                log.exception("%s/%s : échec du chargement", name, category)
-                failures.append(f"{name}/{category} : {exc}")
-            finally:
-                det.unload()
+        if not cats and name in weights.WEIGHTS_OPTIONAL:
+            cats = splits.split_categories()[:1]
+        _warm(det, name, cats, failures)
     return failures
 
 
@@ -180,14 +248,20 @@ def push(model: str, categories: list[str], token: str | None = None) -> list[st
     """!Publie des dossiers de poids complets sur le dépôt (créé public s'il n'existe pas).
     @param token jeton Hugging Face en écriture ; `HF_TOKEN` si None.
     @return chemins publiés dans le dépôt.
+    @throws ValueError catégorie sans découpage (nom invalide).
     @throws WeightsMissingError dossier sans meta.json (entraînement inachevé).
     """
+    from inspector.data import splits
+
+    known = splits.split_categories()
+    for c in categories:
+        if c not in known:
+            raise ValueError(f"Catégorie inconnue : {c!r} (disponibles : {', '.join(known) or 'aucune'})")
+        weights.require(model, c)
     from huggingface_hub import HfApi
 
     api = HfApi(token=token)
     repo = repo_id()
-    for c in categories:
-        weights.require(model, c)
     api.create_repo(repo, repo_type="model", private=False, exist_ok=True)
     if not api.file_exists(repo, "README.md", repo_type="model"):
         api.upload_file(path_or_fileobj=MODEL_CARD.encode("utf-8"), path_in_repo="README.md",
@@ -203,6 +277,9 @@ def push(model: str, categories: list[str], token: str | None = None) -> list[st
 
 
 def main(argv: list[str] | None = None) -> int:
+    """!Ligne de commande : `sync [--no-warmup] [--strict]` ou `push --model M --categories C...`.
+    @return code de sortie : 0, ou 1 si `push` échoue ou si `sync --strict` rencontre une erreur.
+    """
     p = argparse.ArgumentParser(prog="python -m inspector.hub", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sync", help="télécharge les poids manquants puis préchauffe les détecteurs")
@@ -217,7 +294,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "push":
         cats = [c for v in args.categories for c in v.split(",") if c]
-        for path in push(args.model, cats):
+        try:
+            published = push(args.model, cats)
+        except Exception as exc:  # poids absents, jeton refusé, réseau : message court, pas de trace
+            msg = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+            print(f"Publication impossible : {msg}", file=sys.stderr)
+            return 1
+        for path in published:
             print(f"publié : https://huggingface.co/{path}")
         return 0
 

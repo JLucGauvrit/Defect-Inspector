@@ -58,7 +58,7 @@ et de cache portent les noms de ceux de la prod : sur la VM, l'api de prod lit d
 entraînés.
 
 Les poids sont publiés sur un dépôt public du Hugging Face Hub (`make publish-weights`). En prod, le
-service `weights-sync` les télécharge avant l'api (seulement ceux qui ont changé) puis charge chaque
+service `weights-sync` les télécharge avant l'api (seulement ceux qui sont plus récents que les poids locaux) puis charge chaque
 détecteur une fois, pour que les modèles pré-entraînés soient déjà dans le volume `hf-cache`.
 
 Sans `INSPECTOR_FAKE=1`, un détecteur n'est enregistré que s'il a des poids pour au moins une
