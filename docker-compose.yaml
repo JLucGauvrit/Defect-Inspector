@@ -3,6 +3,10 @@
 #   docker compose up --build --watch                     -> http://127.0.0.1:7860 (API : http://127.0.0.1:8000/docs)
 #   INSPECTOR_FAKE=1 docker compose up --build --watch    -> détecteurs factices
 #   docker compose run --rm --build prepare-data --categories metal_nut screw carpet  -> données MVTec AD dans ./data
+#   docker compose run --rm --build train scripts/train.py --model patchcore --categories metal_nut  -> poids
+# INSPECTOR_HOST_DATA : dossier des données sur l'hôte (./data par défaut ; utile depuis un worktree git).
+# Les volumes weights et hf-cache portent les noms de ceux de la prod (docker-compose.prod.yaml) : sur la VM,
+# les poids entraînés ici sont lus directement par l'api de prod.
 name: defect-inspector-dev
 
 services:
@@ -16,7 +20,7 @@ services:
     volumes:
       - weights:/data/weights
       - hf-cache:/data/hf
-      - ./data:/data/datasets   # hors de ./backend : Watch ne copie pas chaque image écrite
+      - ${INSPECTOR_HOST_DATA:-./data}:/data/datasets   # hors de ./backend : Watch ne copie pas chaque image écrite
     ports:
       - "8000:8000"
     deploy:
@@ -31,13 +35,15 @@ services:
         - action: sync
           path: ./backend
           target: /workspace
-          ignore: [Dockerfile, requirements.txt, requirements-dev.txt]
+          ignore: [Dockerfile, requirements.txt, requirements-dev.txt, requirements-ml.txt]
         - action: rebuild
           path: ./backend/Dockerfile
         - action: rebuild
           path: ./backend/requirements.txt
         - action: rebuild
           path: ./backend/requirements-dev.txt
+        - action: rebuild
+          path: ./backend/requirements-ml.txt
 
   gradio:
     build:
@@ -74,15 +80,51 @@ services:
       INSPECTOR_DATA_DIR: /data/datasets
       HF_HOME: /data/hf
     volumes:
-      - ./data:/data/datasets
+      - ${INSPECTOR_HOST_DATA:-./data}:/data/datasets
       - hf-cache:/data/hf
       - ./backend/configs:/workspace/configs
       - ./frontend/app/examples:/examples
-    entrypoint: ["python", "scripts/prepare_data.py", "--examples-dir", "/examples"]
+    # hf-cache est partagé avec l'api de prod (uid 10001) : fichiers rendus à cet utilisateur en sortie.
+    entrypoint: ["sh", "-c", "python scripts/prepare_data.py --examples-dir /examples \"$$@\"; rc=$$?; chown -R 10001:10001 /data/hf; exit $$rc", "--"]
     command: ["--categories", "metal_nut", "screw", "carpet"]
+    healthcheck:
+      disable: true
+
+  # Entraînement et évaluation (scripts/train.py, scripts/evaluate.py), à la demande, sur le GPU.
+  #   docker compose run --rm --build train scripts/train.py --model <modèle> --categories <cat> ...
+  #   docker compose run --rm --build train -m inspector.hub push --model <modèle> --categories <cat> ...
+  #   docker compose run --rm --build train -m inspector.hub sync    (poids publiés -> volume local)
+  # Les fichiers écrits dans les volumes sont rendus à l'utilisateur de l'api de prod (uid 10001).
+  # results/ est monté depuis le dépôt : benchmark.json est commité puis copié dans l'image de prod.
+  train:
+    profiles: [tools]
+    build:
+      context: backend
+      target: dev
+    environment:
+      INSPECTOR_DATA_DIR: /data/datasets
+      INSPECTOR_WEIGHTS_REPO: ${INSPECTOR_WEIGHTS_REPO:-Jihlrook/defect-inspector-weights}
+      HF_TOKEN: ${HF_TOKEN:-}   # écriture, pour make publish-weights seulement (.env, jamais commité)
+    volumes:
+      - weights:/data/weights
+      - hf-cache:/data/hf
+      - ${INSPECTOR_HOST_DATA:-./data}:/data/datasets
+      - ./backend/results:/workspace/results
+    shm_size: 2gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    entrypoint: ["sh", "-c", "python \"$$@\"; rc=$$?; chown -R 10001:10001 /data/weights /data/hf; exit $$rc", "--"]
+    command: ["scripts/train.py", "--help"]
     healthcheck:
       disable: true
 
 volumes:
   weights:
+    name: defect-inspector_weights
   hf-cache:
+    name: defect-inspector_hf-cache

@@ -2,7 +2,9 @@
 # Prérequis (une fois) :
 #   - un runner auto-hébergé Linux enregistré sur le dépôt, avec Docker (compose v2), make
 #     et le NVIDIA Container Toolkit ; l'utilisateur du runner doit pouvoir lancer docker ;
-#   - facultatif : variable Actions MEM_LIMIT (6g par défaut).
+#   - facultatif : variables Actions MEM_LIMIT (6g par défaut), INSPECTOR_WEIGHTS_REPO (dépôt Hugging Face
+#     des poids, Jihlrook/defect-inspector-weights par défaut) et INSPECTOR_WEIGHTS_REVISION (main).
+#   Les poids sont téléchargés par le service weights-sync avant le démarrage de l'api.
 name: Déploiement
 
 on:
@@ -32,6 +34,8 @@ jobs:
         run: make prod-up
         env:
           MEM_LIMIT: ${{ vars.MEM_LIMIT || '6g' }}
+          INSPECTOR_WEIGHTS_REPO: ${{ vars.INSPECTOR_WEIGHTS_REPO || 'Jihlrook/defect-inspector-weights' }}
+          INSPECTOR_WEIGHTS_REVISION: ${{ vars.INSPECTOR_WEIGHTS_REVISION || 'main' }}
 
       - name: Attendre que les conteneurs soient sains
         run: |

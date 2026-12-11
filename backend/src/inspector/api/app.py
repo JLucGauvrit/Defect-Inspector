@@ -1,8 +1,9 @@
 """Application FastAPI. Lancement : `uvicorn inspector.api.app:app --port 8000`.
 
 Routes :
-  - GET  /health         : état et nombre de modèles (healthcheck Docker)
+  - GET  /health         : état et nombre de modèles (healthcheck Docker) ; 503 sans aucun modèle
   - GET  /models         : détecteurs du registre
+  - GET  /categories     : catégories utilisables (découpage présent et poids d'au moins un modèle)
   - POST /infer          : image + catégorie + modèle -> résultat
   - POST /pipeline/run   : image + catégorie + graphe JSON (schéma v1) -> étapes et verdict
   - GET  /benchmark      : contenu de results/benchmark.json
@@ -15,21 +16,28 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import threading
 from contextlib import asynccontextmanager
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from PIL import Image, UnidentifiedImageError
 
-from inspector import benchmark, bootstrap
+from inspector import benchmark, bootstrap, weights
 from inspector.api.schemas import Benchmark, InferResult, ModelInfo, PipelineResult, to_infer_result
 from inspector.core.registry import available, get
+from inspector.data import splits
 from inspector.pipeline import graph as g
 
 log = logging.getLogger("inspector")
 
 _gpu_lock = threading.Lock()
+
+## Ressources absentes signalées à l'utilisateur par un 404 : modèle inconnu, poids non entraînés, catégorie
+## sans découpage. Toute autre exception (bug d'un détecteur, KeyError compris) donne un 500 journalisé.
+_MISSING = (g.UnknownModelError, weights.WeightsMissingError, splits.SplitMissingError)
 
 
 @asynccontextmanager
@@ -58,9 +66,17 @@ def _first_line(exc: Exception) -> str:
 
 
 @app.get("/health")
-def health() -> dict:
-    """État de l'API (utilisé par le healthcheck Docker)."""
-    return {"status": "ok", "models": len(available())}
+def health():
+    """!État de l'API (utilisé par le healthcheck Docker).
+
+    Hors détecteurs factices, un registre vide renvoie 503 : une API sans modèle n'est pas saine,
+    et la CD ne doit pas passer au vert.
+    """
+    n = len(available())
+    if n == 0 and os.environ.get("INSPECTOR_FAKE") != "1":
+        return JSONResponse({"status": "no_models", "models": 0,
+                             "detail": "Aucun modèle enregistré : lance make train."}, status_code=503)
+    return {"status": "ok", "models": n}
 
 
 @app.get("/models", response_model=list[ModelInfo])
@@ -73,6 +89,28 @@ def models() -> list[ModelInfo]:
     return out
 
 
+def usable_categories() -> list[str]:
+    """!Catégories qui ont un découpage et qu'au moins un modèle enregistré sait traiter.
+
+    Un modèle sert les catégories pour lesquelles il a des poids ; un modèle sans aucun poids
+    (Clipstral, détecteurs factices) ou de `weights.WEIGHTS_OPTIONAL` les sert toutes.
+    """
+    with_split = splits.split_categories()
+    served: set[str] = set()
+    for name in available():
+        cats = weights.categories_with_weights(name)
+        if name in weights.WEIGHTS_OPTIONAL or not cats:
+            return with_split
+        served.update(cats)
+    return [c for c in with_split if c in served]
+
+
+@app.get("/categories", response_model=list[str])
+def categories() -> list[str]:
+    """Catégories MVTec utilisables, triées."""
+    return usable_categories()
+
+
 @app.post("/infer", response_model=InferResult)
 def infer(image: UploadFile = File(...), model: str = Form(...), category: str = Form(...)) -> InferResult:
     """Analyse une image avec un modèle : chargement, prédiction, déchargement."""
@@ -82,6 +120,8 @@ def infer(image: UploadFile = File(...), model: str = Form(...), category: str =
     try:
         with _gpu_lock:
             res = g.infer(model, img, category)
+    except _MISSING as exc:
+        raise HTTPException(404, _first_line(exc)) from exc
     except Exception as exc:
         log.exception("Inférence %s échouée", model)
         raise HTTPException(500, _first_line(exc)) from exc
@@ -102,8 +142,8 @@ def pipeline_run(image: UploadFile = File(...), category: str = Form(...),
             r = g.run(spec, img, category)
     except g.GraphError as exc:
         raise HTTPException(422, str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(404, exc.args[0] if exc.args else "Modèle inconnu.") from exc
+    except _MISSING as exc:
+        raise HTTPException(404, _first_line(exc)) from exc
     except Exception as exc:
         log.exception("Pipeline échoué")
         raise HTTPException(500, _first_line(exc)) from exc

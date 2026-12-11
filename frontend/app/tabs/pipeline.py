@@ -12,8 +12,8 @@ from pathlib import Path
 
 import gradio as gr
 
-from app.client import api, model_names
-from app.common import MVTEC_CATEGORIES, ensure_rgb, overlay, user_error
+from app.client import api, category_names, model_names
+from app.common import category_dropdown, ensure_rgb, overlay, user_error
 
 NONE = "Aucun"
 ## Version du schéma de graphe attendue par l'API (`inspector.pipeline.graph`).
@@ -73,7 +73,7 @@ def build(demo: gr.Blocks) -> None:
             download = gr.DownloadButton("Télécharger le JSON", value=None)
         with gr.Column():
             image = gr.Image(label="Image de test", type="numpy", sources=["upload", "clipboard"])
-            category = gr.Dropdown(MVTEC_CATEGORIES, value=MVTEC_CATEGORIES[0], label="Catégorie MVTec")
+            category = category_dropdown(category_names())
             run = gr.Button("Exécuter le pipeline", variant="primary")
             out_img = gr.Image(label="Résultat", interactive=False)
             verdict = gr.Label(label="Verdict final", num_top_classes=2)
