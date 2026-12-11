@@ -132,6 +132,15 @@ class CategoryDetector:
         t = meta.get("threshold")
         return float(t) if t is not None else self.default_threshold
 
+    def prepare(self, category: str) -> None:
+        """!Charge les poids d'une catégorie sans prédire (préchauffage, voir `inspector.hub.warmup`).
+        @throws WeightsMissingError poids absents.
+        @throws SplitMissingError catégorie sans découpage.
+        """
+        if self.device is None:
+            raise RuntimeError(f"{self.name} : load() doit être appelé avant prepare()")
+        self._ensure(category)
+
     def _ensure(self, category: str) -> Any:
         if category in self._models:
             return self._models[category]

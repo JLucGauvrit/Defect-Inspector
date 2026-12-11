@@ -92,6 +92,8 @@ services:
 
   # Entraînement et évaluation (scripts/train.py, scripts/evaluate.py), à la demande, sur le GPU.
   #   docker compose run --rm --build train scripts/train.py --model <modèle> --categories <cat> ...
+  #   docker compose run --rm --build train -m inspector.hub push --model <modèle> --categories <cat> ...
+  #   docker compose run --rm --build train -m inspector.hub sync    (poids publiés -> volume local)
   # Les fichiers écrits dans les volumes sont rendus à l'utilisateur de l'api de prod (uid 10001).
   # results/ est monté depuis le dépôt : benchmark.json est commité puis copié dans l'image de prod.
   train:
@@ -101,6 +103,8 @@ services:
       target: dev
     environment:
       INSPECTOR_DATA_DIR: /data/datasets
+      INSPECTOR_WEIGHTS_REPO: ${INSPECTOR_WEIGHTS_REPO:-Jihlrook/defect-inspector-weights}
+      HF_TOKEN: ${HF_TOKEN:-}   # écriture, pour make publish-weights seulement (.env, jamais commité)
     volumes:
       - weights:/data/weights
       - hf-cache:/data/hf
