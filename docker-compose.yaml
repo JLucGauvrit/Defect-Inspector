@@ -84,7 +84,8 @@ services:
       - hf-cache:/data/hf
       - ./backend/configs:/workspace/configs
       - ./frontend/app/examples:/examples
-    entrypoint: ["python", "scripts/prepare_data.py", "--examples-dir", "/examples"]
+    # hf-cache est partagé avec l'api de prod (uid 10001) : fichiers rendus à cet utilisateur en sortie.
+    entrypoint: ["sh", "-c", "python scripts/prepare_data.py --examples-dir /examples \"$$@\"; rc=$$?; chown -R 10001:10001 /data/hf; exit $$rc", "--"]
     command: ["--categories", "metal_nut", "screw", "carpet"]
     healthcheck:
       disable: true

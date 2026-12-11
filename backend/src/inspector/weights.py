@@ -89,7 +89,10 @@ def write_meta(model: str, category: str, *, library: str, library_version: str 
     @param val_metrics métriques mesurées sur val ; une valeur non calculée vaut None.
     @param extra champs propres au modèle (taille d'entrée, classes, ...).
     @return chemin de meta.json.
+    @throws ValueError seuil hors de [0, 1].
     """
+    if not 0.0 <= float(threshold) <= 1.0:
+        raise ValueError(f"seuil hors de [0, 1] : {threshold} (le score est normalisé)")
     d = model_dir(model, category)
     d.mkdir(parents=True, exist_ok=True)
     meta = {"model": model, "category": category, "library": library,

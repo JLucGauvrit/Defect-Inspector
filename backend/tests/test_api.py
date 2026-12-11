@@ -144,3 +144,31 @@ def test_infer_missing_weights_is_clear(client, monkeypatch, tmp_path):
                     data={"model": "patchcore", "category": "screw"})
     assert r.status_code == 404
     assert r.json()["detail"] == "Poids absents pour patchcore/screw : lance make train"
+
+
+def test_infer_detector_bug_is_500_not_404(client, monkeypatch):
+    """Une erreur interne du détecteur (IndexError, KeyError) n'est pas déguisée en ressource absente."""
+    from inspector.detectors.base import CategoryDetector
+
+    class Buggy(CategoryDetector):
+        name, family = "clipstral", "Zero-shot"
+
+        def _load_category(self, category, path):
+            return None
+
+        def _infer(self, state, image, category):
+            return [][0]
+
+    monkeypatch.setitem(registry._FACTORIES, "clipstral", Buggy)
+    r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
+                    data={"model": "clipstral", "category": "screw"})
+    assert r.status_code == 500
+
+
+def test_infer_unknown_category_is_404(client, monkeypatch):
+    from inspector.detectors.base import CategoryDetector
+
+    monkeypatch.setitem(registry._FACTORIES, "clipstral", type("C", (CategoryDetector,), {"name": "clipstral"}))
+    r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
+                    data={"model": "clipstral", "category": "bottle"})
+    assert r.status_code == 404 and "make data" in r.json()["detail"]

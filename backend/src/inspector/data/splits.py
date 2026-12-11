@@ -20,6 +20,10 @@ BACKEND = Path(__file__).resolve().parents[3]
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp")
 
 
+class SplitMissingError(LookupError):
+    """!Catégorie sans découpage commité (message destiné à l'utilisateur)."""
+
+
 class HoldoutLeakError(RuntimeError):
     """!Une image du holdout a été passée à l'entraînement ou à la calibration."""
 
@@ -64,11 +68,11 @@ def split_categories() -> list[str]:
 
 def load_split(category: str) -> dict:
     """!Découpage d'une catégorie.
-    @throws LookupError catégorie sans découpage (préparer les données d'abord).
+    @throws SplitMissingError catégorie sans découpage (préparer les données d'abord).
     """
     p = splits_dir() / f"{category}.json"
     if not p.is_file():
-        raise LookupError(f"Catégorie {category!r} sans découpage ({p.name} absent) : "
+        raise SplitMissingError(f"Catégorie {category!r} sans découpage ({p.name} absent) : "
                           f"lance make data. Disponibles : {split_categories()}")
     return json.loads(p.read_text(encoding="utf-8"))
 

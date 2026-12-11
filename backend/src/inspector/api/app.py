@@ -35,6 +35,9 @@ log = logging.getLogger("inspector")
 
 _gpu_lock = threading.Lock()
 
+## Ressources absentes signalées à l'utilisateur par un 404 : poids non entraînés, catégorie sans découpage.
+_MISSING = (weights.WeightsMissingError, splits.SplitMissingError)
+
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
@@ -116,7 +119,7 @@ def infer(image: UploadFile = File(...), model: str = Form(...), category: str =
     try:
         with _gpu_lock:
             res = g.infer(model, img, category)
-    except LookupError as exc:  # poids absents, catégorie sans découpage
+    except _MISSING as exc:
         raise HTTPException(404, _first_line(exc)) from exc
     except Exception as exc:
         log.exception("Inférence %s échouée", model)
@@ -140,7 +143,7 @@ def pipeline_run(image: UploadFile = File(...), category: str = Form(...),
         raise HTTPException(422, str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(404, exc.args[0] if exc.args else "Modèle inconnu.") from exc
-    except LookupError as exc:  # poids absents, catégorie sans découpage
+    except _MISSING as exc:
         raise HTTPException(404, _first_line(exc)) from exc
     except Exception as exc:
         log.exception("Pipeline échoué")

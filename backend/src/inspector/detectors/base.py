@@ -119,6 +119,13 @@ class CategoryDetector:
         self._release()
         free_cuda()
 
+    def _sync(self) -> None:
+        """Attend la fin des calculs GPU en cours, pour une latence exacte (sans effet sur CPU)."""
+        if self.device == "cuda":
+            import torch
+
+            torch.cuda.synchronize()
+
     def threshold(self, category: str) -> float:
         """!Seuil calibré sur val (meta.json), sinon `default_threshold` pour un modèle sans poids."""
         meta = self._meta.get(category) or {}
@@ -144,8 +151,10 @@ class CategoryDetector:
         if self.device is None:
             raise RuntimeError(f"{self.name} : load() doit être appelé avant predict()")
         state = self._ensure(category)
+        self._sync()
         t0 = time.perf_counter()
         score, heatmap, boxes = self._infer(state, image, category)
+        self._sync()
         latency = (time.perf_counter() - t0) * 1000
         score = float(np.clip(score, 0.0, 1.0))
         if heatmap is not None:

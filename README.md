@@ -102,7 +102,7 @@ Côté plateforme :
 
 ```
 ┌──────────────────────┐   HTTP (JSON, multipart)   ┌──────────────────────────────┐
-│ ui — Gradio          │ ─────────────────────────▶ │ api — FastAPI + PyTorch      │
+│ ui : Gradio          │ ─────────────────────────▶ │ api : FastAPI + PyTorch      │
 │ python:3.11-slim     │                            │ CUDA 12.6, GPU               │
 │ sans torch ni GPU    │ ◀───────────────────────── │ registre · pipeline · bench  │
 │ port 7860 (publié)   │   score, heatmap PNG, …    │ port 8000 (interne)          │

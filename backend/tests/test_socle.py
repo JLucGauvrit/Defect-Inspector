@@ -65,6 +65,8 @@ def test_write_and_read_meta(weights_root):
     assert meta["library_version"] == "2.9.0" and meta["image_size"] == 256 and meta["trained_at"]
     assert weights.categories_with_weights("patchcore") == ["screw"]
     assert not list((weights_root / "patchcore" / "screw").glob("*.part"))
+    with pytest.raises(ValueError, match="seuil"):
+        weights.write_meta("patchcore", "screw", library="x", library_version=None, threshold=1.5, val_metrics={})
 
 
 # --- découpage ---
@@ -82,7 +84,7 @@ def test_items_and_masks(mini_data):
 
 
 def test_unknown_category(mini_data):
-    with pytest.raises(LookupError, match="make data"):
+    with pytest.raises(splits.SplitMissingError, match="make data"):
         splits.load_split("absent")
 
 
