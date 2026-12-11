@@ -45,13 +45,16 @@ def _runs(row: np.ndarray) -> list[tuple[int, int]]:
     return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2])]
 
 
-def mask_to_boxes(mask: np.ndarray, min_area: int = MIN_COMPONENT_AREA) -> list[tuple[int, int, int, int]]:
+def mask_to_boxes(mask: np.ndarray, min_area: int = MIN_COMPONENT_AREA,
+                  keep_largest: bool = False) -> list[tuple[int, int, int, int]]:
     """!Boîtes englobantes des composantes connexes (8-connexité) d'un masque binaire.
 
     Étiquetage par segments de ligne et union-find : numpy seul, sans scipy ni OpenCV.
 
     @param mask masque HxW (bool ou entier : tout pixel non nul est un défaut), ou HxWxC.
     @param min_area surface minimale d'une composante, en pixels ; les plus petites sont ignorées.
+    @param keep_largest si aucune composante n'atteint `min_area`, garder quand même la plus grande
+           (une image défectueuse n'est alors jamais sans boîte, sauf masque vide).
     @return boîtes (x1, y1, x2, y2) en pixels, x2 et y2 exclus, triées par (y1, x1).
     @throws ValueError masque qui n'est pas en 2 dimensions.
     """
@@ -92,7 +95,10 @@ def mask_to_boxes(mask: np.ndarray, min_area: int = MIN_COMPONENT_AREA) -> list[
         c[0], c[1] = min(c[0], a), min(c[1], y)
         c[2], c[3] = max(c[2], b + 1), max(c[3], y + 1)
         c[4] += b - a + 1
-    return sorted((x1, y1, x2, y2) for x1, y1, x2, y2, area in comps.values() if area >= min_area)
+    kept = [c for c in comps.values() if c[4] >= min_area]
+    if not kept and keep_largest and comps:
+        kept = [max(comps.values(), key=lambda c: c[4])]
+    return sorted(((x1, y1, x2, y2) for x1, y1, x2, y2, _ in kept), key=lambda b: (b[1], b[0]))
 
 
 def yolo_label_lines(boxes, class_id: int, width: int, height: int) -> list[str]:
@@ -111,16 +117,27 @@ def yolo_label_lines(boxes, class_id: int, width: int, height: int) -> list[str]
 
 
 def disable_telemetry() -> None:
-    """!Coupe l'envoi de statistiques anonymes d'Ultralytics (réglage `sync`, sous YOLO_CONFIG_DIR).
+    """!Coupe l'envoi de statistiques anonymes d'Ultralytics, à appeler AVANT `from ultralytics import YOLO`.
 
-    Sans effet si le fichier de réglages ne peut pas être écrit (prod en lecture seule hors /tmp).
+    `ultralytics.utils.events` crée à son import un objet `events` dont l'état actif est figé d'après
+    le réglage `sync` (vrai par défaut, et YOLO_CONFIG_DIR est un tmpfs en prod, donc vrai à chaque
+    démarrage). Le réglage est donc mis à False d'abord (`ultralytics.utils` n'importe pas YOLO),
+    puis `events.enabled` est forcé à False au cas où le module aurait déjà été importé.
     """
     try:
-        from ultralytics import settings
+        from ultralytics.utils import SETTINGS
+    except ImportError:
+        return
+    try:
+        if SETTINGS.get("sync"):
+            SETTINGS.update({"sync": False})
+    except OSError:
+        pass  # fichier de réglages non inscriptible : events.enabled est forcé ci-dessous
+    try:
+        from ultralytics.utils.events import events
 
-        if settings.get("sync"):
-            settings.update({"sync": False})
-    except (OSError, ImportError):
+        events.enabled = False
+    except (ImportError, AttributeError):
         pass
 
 
@@ -143,9 +160,9 @@ class YoloDetector(CategoryDetector):
 
     def _setup(self) -> None:
         """!Importe ultralytics (configuration sous YOLO_CONFIG_DIR, /tmp/ultralytics dans l'image)."""
+        disable_telemetry()  # avant l'import de YOLO
         from ultralytics import YOLO
 
-        disable_telemetry()
         self._yolo_cls = YOLO
 
     def _load_category(self, category: str, path) -> dict[str, Any]:
@@ -157,7 +174,16 @@ class YoloDetector(CategoryDetector):
         meta = path / weights.META
         if meta.is_file():
             imgsz = int(json.loads(meta.read_text(encoding="utf-8")).get("image_size") or IMAGE_SIZE)
-        return {"model": self._yolo_cls(str(path / WEIGHTS_FILE), task="detect"), "imgsz": imgsz}
+        state = {"model": self._yolo_cls(str(path / WEIGHTS_FILE), task="detect"), "imgsz": imgsz}
+        # Préchauffage : Ultralytics ne construit son prédicteur (transfert sur le GPU, fusion des
+        # couches, passe à vide) qu'au premier predict(). Fait ici, hors de la latence mesurée.
+        self._predict(state, np.zeros((imgsz, imgsz, 3), np.uint8))
+        return state
+
+    def _predict(self, state: dict[str, Any], bgr: np.ndarray):
+        """Appel unique à Ultralytics (mêmes réglages pour le préchauffage et l'inférence)."""
+        return state["model"].predict(bgr, conf=CONF_MIN, imgsz=state["imgsz"], device=self.device,
+                                      verbose=False)[0]
 
     def _infer(self, state: dict[str, Any], image: np.ndarray, category: str):
         """!Prédit les boîtes ; score = confiance maximale, 0 sans boîte.
@@ -166,9 +192,7 @@ class YoloDetector(CategoryDetector):
         retournée sur l'axe des canaux. Les boîtes renvoyées sont déjà dans le repère de l'image
         d'origine.
         """
-        bgr = np.ascontiguousarray(np.asarray(image)[..., ::-1])
-        res = state["model"].predict(bgr, conf=CONF_MIN, imgsz=state["imgsz"], device=self.device,
-                                     verbose=False)[0]
+        res = self._predict(state, np.ascontiguousarray(np.asarray(image)[..., ::-1]))
         xyxy = _to_numpy(res.boxes.xyxy).reshape(-1, 4)
         conf = _to_numpy(res.boxes.conf).reshape(-1)
         if conf.size == 0:

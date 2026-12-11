@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import random
 import shutil
@@ -37,6 +38,8 @@ if str(BACKEND / "src") not in sys.path:
 from inspector import calibration, weights  # noqa: E402
 from inspector.data import splits  # noqa: E402
 from inspector.detectors import base, yolo  # noqa: E402
+
+log = logging.getLogger("inspector")
 
 ## Nom du modèle (registre et dossier de poids).
 MODEL = yolo.YoloDetector.name
@@ -130,7 +133,14 @@ def _write_split(items: list[splits.Item], subset: str, root: Path, classes: lis
         if mask.shape[:2] != (height, width):
             raise ValueError(f"{it.mask} : taille {mask.shape[:2]} différente de l'image ({height}, {width})")
         name = f"{it.defect}_{it.path.stem}"
-        lines = yolo.yolo_label_lines(yolo.mask_to_boxes(mask), classes.index(it.defect), width, height)
+        boxes = yolo.mask_to_boxes(mask)
+        if not boxes:
+            # Toutes les composantes sont sous MIN_COMPONENT_AREA : la plus grande est gardée, sinon
+            # l'image défectueuse deviendrait un exemple de fond.
+            boxes = yolo.mask_to_boxes(mask, keep_largest=True)
+            log.warning("%s : aucune composante de masque >= %d px, %s", it.path, yolo.MIN_COMPONENT_AREA,
+                        "plus grande composante gardée" if boxes else "masque vide, image sans boîte")
+        lines = yolo.yolo_label_lines(boxes, classes.index(it.defect), width, height)
         (labels / f"{name}.txt").write_text("".join(line + "\n" for line in lines), encoding="utf-8")
         shutil.copyfile(it.path, images / f"{name}{it.path.suffix.lower()}")
         sources[f"{subset}/{name}"] = str(it.path)
@@ -231,10 +241,10 @@ def train(category: str, batch_size: int) -> Path:
     print(f"   jeu YOLO : {len(dataset.train)} train / {len(dataset.val)} val, classes {dataset.classes} "
           f"({dataset.root})", flush=True)
 
+    yolo.disable_telemetry()  # avant tout usage de YOLO
     import ultralytics
-    from ultralytics import YOLO
+    from ultralytics import YOLO, settings
 
-    yolo.disable_telemetry()
     start = base_model_path()
     start.parent.mkdir(parents=True, exist_ok=True)
     out = weights.model_dir(MODEL, category)
@@ -242,6 +252,9 @@ def train(category: str, batch_size: int) -> Path:
     (out / weights.META).unlink(missing_ok=True)  # poids incomplets tant que meta.json n'est pas réécrit
 
     with tempfile.TemporaryDirectory(prefix="yolo-runs-") as runs:
+        # Dossiers par défaut d'Ultralytics relatifs au cwd : redirigés pour que rien n'y atterrisse
+        # (téléchargement d'un modèle par une vérification interne, sorties d'entraînement).
+        settings.update({"weights_dir": str(start.parent), "runs_dir": runs})
         model = YOLO(str(start))
         model.train(data=str(dataset.yaml), epochs=EPOCHS, patience=PATIENCE, imgsz=IMAGE_SIZE,
                     batch=batch_size, workers=WORKERS, seed=SEED, deterministic=True, project=runs,

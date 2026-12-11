@@ -1,5 +1,6 @@
 """Détecteur YOLO11n : masque -> boîtes, jeu YOLO sans holdout, entraînement et inférence avec un faux Ultralytics."""
 import importlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -67,14 +68,14 @@ def widget(tmp_path, monkeypatch):
 class FakeYOLO:
     """Score = valeur moyenne de l'image / 255 ; deux boîtes (confiances score et score / 2)."""
 
-    seen: list[float] = []
+    seen: list[tuple[tuple, float, dict]] = []   # (forme, moyenne, réglages) de chaque predict
     trained: list[dict] = []
 
     def __init__(self, path, task=None):
         self.path = path
 
     def predict(self, image, **kw):
-        FakeYOLO.seen.append(float(image.mean()))
+        FakeYOLO.seen.append((image.shape, float(image.mean()), kw))
         FakeYOLO.last = (image, kw)
         s = float(image.mean()) / 255
         if s == 0:
@@ -141,6 +142,16 @@ def test_mask_to_boxes_shapes_and_diagonals():
         yolo.mask_to_boxes(np.zeros(5))
 
 
+def test_mask_to_boxes_order_and_keep_largest():
+    mask = np.zeros((30, 30), bool)
+    mask[20:22, 0:2] = True        # 4 px, plus bas mais plus à gauche
+    mask[0:3, 20:23] = True        # 9 px, en haut à droite
+    assert yolo.mask_to_boxes(mask, min_area=1) == [(20, 0, 23, 3), (0, 20, 2, 22)]  # tri par (y1, x1)
+    assert yolo.mask_to_boxes(mask) == []
+    assert yolo.mask_to_boxes(mask, keep_largest=True) == [(20, 0, 23, 3)]
+    assert yolo.mask_to_boxes(np.zeros((5, 5)), keep_largest=True) == []
+
+
 def test_yolo_label_lines():
     assert yolo.yolo_label_lines([(0, 0, 50, 20)], 2, 100, 40) == ["2 0.250000 0.250000 0.500000 0.500000"]
 
@@ -180,6 +191,19 @@ def test_dataset_refuses_holdout_leak(widget, train_yolo):
         train_yolo.build_dataset("widget")
 
 
+def test_dataset_keeps_largest_tiny_component(widget, train_yolo, caplog):
+    mask = np.zeros((32, 32), np.uint8)
+    mask[2:4, 2:4] = 255                                             # 4 px < MIN_COMPONENT_AREA
+    for p in (splits.category_root("widget") / "ground_truth").rglob("*_mask.png"):
+        Image.fromarray(mask).save(p)
+    with caplog.at_level("WARNING", logger="inspector"):
+        ds = train_yolo.build_dataset("widget")
+    labels = sorted((ds.root / "labels").rglob("*.txt"))
+    assert len(labels) == 8 and all(p.read_text().split()[1:] == ["0.093750", "0.093750", "0.062500", "0.062500"]
+                                    for p in labels)
+    assert "plus grande composante gardée" in caplog.text and "000.png" in caplog.text
+
+
 def test_auroc(train_yolo):
     assert train_yolo.auroc([0.1, 0.4, 0.35, 0.8], [0, 0, 1, 1]) == 0.75
     assert train_yolo.auroc([0.5, 0.5], [0, 1]) == 0.5
@@ -197,10 +221,14 @@ def test_train_with_fake_ultralytics(widget, train_yolo, fake_ultralytics, tmp_p
     assert kw["batch"] == 2 and kw["data"].startswith(str(splits.data_dir()))
     project = Path(kw["project"])                                    # sorties d'Ultralytics hors du cwd
     assert project.is_absolute() and not project.is_relative_to(Path.cwd()) and not project.exists()
+    assert fake_ultralytics.settings["runs_dir"] == str(project)
+    assert fake_ultralytics.settings["weights_dir"] == str(tmp_path / "torch" / "ultralytics")
 
     # calibration : 2 images de YOLO-val et 2 saines de val, aucune du holdout ni de YOLO-train
-    seen = {int(round(v)) for v in FakeYOLO.seen}
-    assert len(FakeYOLO.seen) == 4 and all(widget[v][0] == "val" for v in seen)
+    images = [mean for shape, mean, _ in FakeYOLO.seen if shape[:2] == (32, 32)]
+    assert [shape for shape, _, _ in FakeYOLO.seen if shape[:2] != (32, 32)] == [(640, 640, 3)]  # préchauffage
+    seen = {int(round(v)) for v in images}
+    assert len(images) == 4 and all(widget[v][0] == "val" for v in seen)
     assert sum("good" in widget[v][1] for v in seen) == 2
 
     meta = weights.read_meta("yolo11n", "widget")
@@ -233,7 +261,41 @@ def test_predict_with_fake_ultralytics(widget, fake_ultralytics):
     assert det._models == {}
 
 
+def test_warmup_happens_at_load_not_in_timed_infer(widget, fake_ultralytics, monkeypatch):
+    d = weights.model_dir("yolo11n", "widget")
+    d.mkdir(parents=True)
+    (d / "best.pt").write_bytes(b"poids")
+    weights.write_meta("yolo11n", "widget", library="ultralytics", library_version=None, threshold=0.3,
+                       val_metrics={}, extra={"image_size": 320})
+    det = yolo.YoloDetector()
+    det.load()
+    det.prepare("widget")                                            # _load_category seul, sans _infer
+    assert len(FakeYOLO.seen) == 1
+    shape, mean, warm_kw = FakeYOLO.seen[0]
+    assert shape == (320, 320, 3) and mean == 0.0
+
+    infers = []
+    real_infer = det._infer
+    monkeypatch.setattr(det, "_infer", lambda *a: infers.append(len(FakeYOLO.seen)) or real_infer(*a))
+    det.predict(np.full((16, 24, 3), 9, np.uint8), "widget")
+    assert infers == [1] and len(FakeYOLO.seen) == 2                # pas de second préchauffage
+    assert FakeYOLO.seen[1][2] == warm_kw                            # mêmes imgsz, device, conf
+
+
 # vrai Ultralytics (image dev), sans téléchargement
+
+def test_telemetry_disabled_after_load(tmp_path):
+    if importlib.util.find_spec("ultralytics") is None:             # sans l'importer ici (mémoire)
+        pytest.skip("ultralytics absent")
+    code = ("from inspector.detectors import yolo; d = yolo.YoloDetector(); d.load(); "
+            "from ultralytics.utils import SETTINGS; from ultralytics.utils.events import events; "
+            "assert events.enabled is False and SETTINGS['sync'] is False, (events.enabled, SETTINGS['sync'])")
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
+    env.update(YOLO_CONFIG_DIR=str(tmp_path / "cfg"), PYTHONPATH=str(BACKEND / "src"))
+    proc = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    settings = next((tmp_path / "cfg").rglob("settings.json"))     # réglages neufs, écrits sous YOLO_CONFIG_DIR
+    assert json.loads(settings.read_text())["sync"] is False
 
 def test_real_ultralytics_smoke(widget, tmp_path):
     ul = pytest.importorskip("ultralytics")
