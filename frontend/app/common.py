@@ -24,6 +24,13 @@ GITHUB_URL = "https://github.com/JLucGauvrit/Defect-Inspector"
 HF_URL = "https://huggingface.co/Jihlrook"
 
 
+def category_dropdown(categories: list[str]) -> gr.Dropdown:
+    """!Liste « Catégorie MVTec ».
+    @param categories catégories renvoyées par GET /categories (`app.client.category_names`).
+    """
+    return gr.Dropdown(categories, value=categories[0] if categories else None, label="Catégorie MVTec")
+
+
 def user_error(action: str, exc: Exception) -> gr.Error:
     """Journalise la trace côté serveur, renvoie un message court pour l'écran."""
     log.exception("%s a échoué", action)

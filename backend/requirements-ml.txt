@@ -1,0 +1,14 @@
+# Dépendances des détecteurs réels. Installées par le Dockerfile APRÈS torch, avec torch et
+# torchvision épinglés en contrainte : rien ici ne doit remplacer le wheel CUDA.
+# Pas d'extra anomalib[cu126] : il réinstallerait torch.
+# La CI (tests.yml) n'installe PAS ce fichier : les tests qui en ont besoin font pytest.importorskip.
+# Une section par détecteur : chaque développeur ne modifie que la sienne.
+
+# --- PatchCore, EfficientAD (scripts/train_patchcore.py, scripts/train_efficientad.py) ---
+anomalib==2.9.0
+
+# --- YOLO11 (scripts/train_yolo.py) ---
+ultralytics==8.4.233
+
+# --- Clipstral (detectors/clipstral.py) ---
+transformers==5.27.0

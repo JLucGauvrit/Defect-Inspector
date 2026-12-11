@@ -5,9 +5,9 @@ from pathlib import Path
 
 import gradio as gr
 
-from app.common import (EXAMPLES_DIR, MVTEC_CATEGORIES, clamp01, draw_boxes, ensure_rgb,
-                        mask_image, overlay, user_error)
-from app.client import Result, api, model_names
+from app.common import (EXAMPLES_DIR, MVTEC_CATEGORIES, category_dropdown, clamp01, draw_boxes,
+                        ensure_rgb, mask_image, overlay, user_error)
+from app.client import Result, api, category_names, model_names
 
 VIEWS = ["Image", "Heatmap", "Masque"]
 
@@ -56,27 +56,30 @@ def _details(res: Result | None, threshold: float, image) -> dict:
     }
 
 
-def example_rows() -> list[list[str]]:
+def example_rows(categories: list[str] | None = None) -> list[list[str]]:
     """!Exemples Gradio : [chemin, catégorie] pour chaque image de app/examples/<cat>/.
 
     Le nom du sous-dossier donne la catégorie ; une image hors d'un dossier de catégorie est ignorée.
+    @param categories catégories proposées par la liste déroulante ; toutes celles de MVTec AD si None.
     """
+    allowed = MVTEC_CATEGORIES if categories is None else categories
     files = sorted(p for p in EXAMPLES_DIR.glob("*/*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
-    return [[str(p), p.parent.name] for p in files if p.parent.name in MVTEC_CATEGORIES]
+    return [[str(p), p.parent.name] for p in files if p.parent.name in allowed]
 
 
 def build() -> None:
     models = model_names()
+    categories = category_names()
     with gr.Row():
         with gr.Column():
             image = gr.Image(label="Image à inspecter", type="numpy", sources=["upload", "clipboard"])
-            category = gr.Dropdown(MVTEC_CATEGORIES, value=MVTEC_CATEGORIES[0], label="Catégorie MVTec")
+            category = category_dropdown(categories)
             model = gr.Dropdown(models, value=models[0] if models else None, label="Modèle")
             threshold = gr.Slider(0, 1, value=0.5, step=0.01, label="Seuil de décision")
             with gr.Row():
                 clear = gr.Button("Effacer")
                 run = gr.Button("Analyser", variant="primary")
-            examples = example_rows()
+            examples = example_rows(categories)
             if examples:
                 gr.Examples(examples, inputs=[image, category], label="Exemples (MVTec AD, holdout)",
                             example_labels=[f"{cat} · {Path(p).stem}" for p, cat in examples],

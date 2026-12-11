@@ -13,11 +13,12 @@ tout modèle enregistré peut donc servir de seconde étape de confirmation.
 from __future__ import annotations
 
 import gc
+import math
 from typing import Any
 
 import numpy as np
 
-from inspector.core.registry import get
+from inspector.core.registry import available, get
 from inspector.core.result import Result
 
 SCHEMA_VERSION = 1
@@ -29,8 +30,21 @@ class GraphError(ValueError):
     """Graphe invalide (message destiné à l'utilisateur)."""
 
 
+class UnknownModelError(LookupError):
+    """Modèle absent du registre (message destiné à l'utilisateur)."""
+
+
+def _check_model(name: str) -> None:
+    if name not in available():
+        raise UnknownModelError(f"Modèle inconnu : {name!r}. Disponibles : {available()}")
+
+
 def infer(name: str, image: np.ndarray, category: str) -> Result:
-    """Charge un modèle, prédit, puis le décharge (économie de VRAM)."""
+    """Charge un modèle, prédit, puis le décharge (économie de VRAM).
+
+    Lève `UnknownModelError` si le modèle n'est pas enregistré.
+    """
+    _check_model(name)
     det = get(name)
     det.load()
     try:
@@ -48,18 +62,46 @@ def infer(name: str, image: np.ndarray, category: str) -> Result:
             pass
 
 
+def _check_node(n: dict[str, Any]) -> None:
+    """!Valide le type et les paramètres d'un nœud, et l'existence de son modèle, avant toute inférence.
+    @throws GraphError nœud mal formé.
+    @throws UnknownModelError modèle non enregistré.
+    """
+    if n.get("type") not in NODE_TYPES:
+        raise GraphError(f"Type de nœud inconnu : {n.get('type')!r}")
+    p = n.get("params", {})
+    if not isinstance(p, dict):
+        raise GraphError(f"Nœud {n['id']!r} : `params` doit être un objet.")
+    if n["type"] not in ("detector", "classifier"):
+        return
+    if not p.get("model") or not isinstance(p["model"], str):
+        raise GraphError(f"Nœud {n['id']!r} : paramètre `model` manquant.")
+    t = p.get("threshold", 0.5)
+    # au-delà de [0, 1] le verdict est constant (seuil 1.1 : jamais KO), ce qui reste un usage valide
+    if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
+        raise GraphError(f"Nœud {n['id']!r} : `threshold` doit être un nombre.")
+    _check_model(p["model"])
+
+
 def _order(graph: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(graph, dict):
+        raise GraphError("Le graphe doit être un objet JSON.")
     if graph.get("version") != SCHEMA_VERSION:
         raise GraphError(f"Version de graphe non supportée : {graph.get('version')!r}")
-    nodes = {n["id"]: n for n in graph.get("nodes", [])}
+    raw_nodes, edges = graph.get("nodes", []), graph.get("edges", [])
+    if not isinstance(raw_nodes, list) or not all(isinstance(n, dict) and isinstance(n.get("id"), str)
+                                                  for n in raw_nodes):
+        raise GraphError("Chaque nœud doit être un objet avec un `id` texte.")
+    if not isinstance(edges, list) or not all(
+            isinstance(e, dict) and isinstance(e.get("source"), str) and isinstance(e.get("target"), str)
+            for e in edges):
+        raise GraphError("Chaque arête doit être un objet avec `source` et `target` texte.")
+    nodes = {n["id"]: n for n in raw_nodes}
     for n in nodes.values():
-        if n.get("type") not in NODE_TYPES:
-            raise GraphError(f"Type de nœud inconnu : {n.get('type')!r}")
-        if n["type"] in ("detector", "classifier") and not n.get("params", {}).get("model"):
-            raise GraphError(f"Nœud {n['id']!r} : paramètre `model` manquant.")
+        _check_node(n)
     indeg = {i: 0 for i in nodes}
     out: dict[str, list[str]] = {i: [] for i in nodes}
-    for e in graph.get("edges", []):
+    for e in edges:
         if e["source"] not in nodes or e["target"] not in nodes:
             raise GraphError("Arête vers un nœud inexistant.")
         indeg[e["target"]] += 1

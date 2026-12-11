@@ -15,13 +15,41 @@ x-hardening: &hardening
       max-size: "10m"
       max-file: "3"
 
+x-api-build: &api-build
+  build:
+    context: backend
+    target: prod
+  image: defect-inspector-api:prod
+
 services:
+  # Avant l'api, à chaque `up` : télécharge depuis le Hugging Face Hub les poids absents ou modifiés
+  # (INSPECTOR_WEIGHTS_REPO, public), puis charge chaque détecteur une fois, ce qui met dans hf-cache les
+  # modèles pré-entraînés (backbones, modèle Mistral). Hub injoignable : poids locaux conservés, sortie 0.
+  weights-sync:
+    <<: [*hardening, *api-build]
+    restart: "no"
+    container_name: defect-inspector-weights-sync
+    command: ["python", "-m", "inspector.hub", "sync"]
+    environment:
+      INSPECTOR_FAKE: "0"
+      INSPECTOR_WEIGHTS_REPO: ${INSPECTOR_WEIGHTS_REPO:-Jihlrook/defect-inspector-weights}
+      INSPECTOR_WEIGHTS_REVISION: ${INSPECTOR_WEIGHTS_REVISION:-main}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    mem_limit: ${MEM_LIMIT:-6g}
+    volumes:
+      - weights:/data/weights
+      - hf-cache:/data/hf
+    healthcheck:
+      disable: true
+
   api:
-    <<: *hardening
-    build:
-      context: backend
-      target: prod
-    image: defect-inspector-api:prod
+    <<: [*hardening, *api-build]
     container_name: defect-inspector-api
     environment:
       INSPECTOR_FAKE: "0"
@@ -36,6 +64,9 @@ services:
     volumes:
       - weights:/data/weights
       - hf-cache:/data/hf
+    depends_on:
+      weights-sync:
+        condition: service_completed_successfully
 
   ui:
     <<: *hardening

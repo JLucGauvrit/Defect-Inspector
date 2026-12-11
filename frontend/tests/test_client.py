@@ -72,3 +72,21 @@ def test_unreachable_api():
 
     with pytest.raises(ApiError, match="injoignable"):
         client(handler).models()
+
+
+def test_categories():
+    def handler(req: httpx.Request):
+        assert req.url.path == "/categories"
+        return httpx.Response(200, json=["carpet", "screw"])
+
+    assert client(handler).categories() == ["carpet", "screw"]
+
+
+def test_category_names_empty_when_api_down(monkeypatch):
+    from app import client as c
+
+    def down(req: httpx.Request):
+        raise httpx.ConnectError("refusé")
+
+    monkeypatch.setattr(c, "api", lambda: client(down))
+    assert c.category_names() == []
