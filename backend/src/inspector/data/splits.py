@@ -73,7 +73,7 @@ def load_split(category: str) -> dict:
     p = splits_dir() / f"{category}.json"
     if not p.is_file():
         raise SplitMissingError(f"Catégorie {category!r} sans découpage ({p.name} absent) : "
-                          f"lance make data. Disponibles : {split_categories()}")
+                                f"lance make data. Disponibles : {split_categories()}")
     return json.loads(p.read_text(encoding="utf-8"))
 
 

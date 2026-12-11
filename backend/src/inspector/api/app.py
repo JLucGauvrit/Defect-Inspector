@@ -35,8 +35,9 @@ log = logging.getLogger("inspector")
 
 _gpu_lock = threading.Lock()
 
-## Ressources absentes signalées à l'utilisateur par un 404 : poids non entraînés, catégorie sans découpage.
-_MISSING = (weights.WeightsMissingError, splits.SplitMissingError)
+## Ressources absentes signalées à l'utilisateur par un 404 : modèle inconnu, poids non entraînés, catégorie
+## sans découpage. Toute autre exception (bug d'un détecteur, KeyError compris) donne un 500 journalisé.
+_MISSING = (g.UnknownModelError, weights.WeightsMissingError, splits.SplitMissingError)
 
 
 @asynccontextmanager
@@ -141,8 +142,6 @@ def pipeline_run(image: UploadFile = File(...), category: str = Form(...),
             r = g.run(spec, img, category)
     except g.GraphError as exc:
         raise HTTPException(422, str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(404, exc.args[0] if exc.args else "Modèle inconnu.") from exc
     except _MISSING as exc:
         raise HTTPException(404, _first_line(exc)) from exc
     except Exception as exc:

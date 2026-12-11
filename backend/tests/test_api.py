@@ -172,3 +172,43 @@ def test_infer_unknown_category_is_404(client, monkeypatch):
     r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
                     data={"model": "clipstral", "category": "bottle"})
     assert r.status_code == 404 and "make data" in r.json()["detail"]
+
+
+class _KeyErrorDetector:
+    """Détecteur dont l'inférence lève un KeyError interne (bug, pas une ressource absente)."""
+
+    name, family, needs_defect_images = "buggy", "Test", False
+
+    def load(self):
+        pass
+
+    def unload(self):
+        pass
+
+    def predict(self, image, category):
+        return {}["absent"]
+
+
+def test_pipeline_detector_keyerror_is_500(client, monkeypatch):
+    monkeypatch.setitem(registry._FACTORIES, "buggy", _KeyErrorDetector)
+    r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
+                    data={"category": "bottle", "graph": json.dumps(chain("buggy", 0.5))})
+    assert r.status_code == 500
+
+
+def test_pipeline_unknown_classifier_checked_before_inference(client, monkeypatch):
+    monkeypatch.setitem(registry._FACTORIES, "buggy", _KeyErrorDetector)  # ne doit jamais tourner
+    r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
+                    data={"category": "bottle", "graph": json.dumps(chain("buggy", 0.0, "absent"))})
+    assert r.status_code == 404 and "absent" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("graph", [
+    [1, 2],
+    {"version": 1, "nodes": [{"type": "input"}], "edges": []},
+    {"version": 1, "nodes": [{"id": "in", "type": "input"}], "edges": [{"source": "in"}]},
+])
+def test_pipeline_malformed_graph_is_422(client, graph):
+    r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
+                    data={"category": "bottle", "graph": json.dumps(graph)})
+    assert r.status_code == 422
