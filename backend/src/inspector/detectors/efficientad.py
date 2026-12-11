@@ -60,7 +60,8 @@ def to_input(image: np.ndarray, size: int = IMAGE_SIZE):
     a = np.asarray(image)
     if a.ndim == 2:
         a = np.stack([a] * 3, axis=-1)
-    t = torch.from_numpy(np.ascontiguousarray(a[..., :3])).permute(2, 0, 1).float().div(255.0)
+    a = np.array(a[..., :3], dtype=np.uint8)  # copie inscriptible (torch refuse les tableaux en lecture seule)
+    t = torch.from_numpy(a).permute(2, 0, 1).float().div(255.0)
     return F.resize(t, [size, size], antialias=True).unsqueeze(0)
 
 

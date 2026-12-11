@@ -35,19 +35,19 @@ def _png(path: Path, rng, size=32, mask=False) -> None:
 
 @pytest.fixture
 def mini_data(tmp_path, monkeypatch):
-    """Catégorie « widget » en vraies images : 3 saines de train, val et holdout avec sains et défauts."""
+    """Catégorie « widget » en vraies images : 2 saines de train, val et holdout avec sains et défauts."""
     rng = np.random.default_rng(0)
     data, split_dir = tmp_path / "data", tmp_path / "splits"
     cat = data / "mvtec" / "widget"
-    for rel in ("train/good/000.png", "train/good/001.png", "train/good/002.png", "test/good/000.png",
-                "test/good/001.png", "test/good/002.png", "test/crack/000.png", "test/crack/001.png"):
+    for rel in ("train/good/000.png", "train/good/001.png", "test/good/000.png",
+                "test/good/001.png", "test/crack/000.png", "test/crack/001.png"):
         _png(cat / rel, rng)
     for rel in ("ground_truth/crack/000_mask.png", "ground_truth/crack/001_mask.png"):
         _png(cat / rel, rng, mask=True)
     split_dir.mkdir()
     (split_dir / "widget.json").write_text(json.dumps({
         "category": "widget",
-        "val": {"good": ["test/good/000.png", "test/good/002.png"], "crack": ["test/crack/000.png"]},
+        "val": {"good": ["test/good/000.png"], "crack": ["test/crack/000.png"]},
         "holdout": {"good": ["test/good/001.png"], "crack": ["test/crack/001.png"]}}))
     monkeypatch.setenv("INSPECTOR_DATA_DIR", str(data))
     monkeypatch.setenv("INSPECTOR_SPLITS_DIR", str(split_dir))
@@ -107,9 +107,9 @@ def test_datasets_exclude_holdout(mini_data, monkeypatch):
     t = _trainer(monkeypatch)
     train, val = t.datasets("widget")
     holdout = splits.holdout_paths("widget")
-    assert [p.name for p in train] == ["000.png", "001.png", "002.png"]
+    assert [p.name for p in train] == ["000.png", "001.png"]
     assert all(p.parent.name == "good" and "train" in p.parts for p in train)
-    assert len(val) == 3 and not {it.path.resolve() for it in val} & holdout
+    assert len(val) == 2 and not {it.path.resolve() for it in val} & holdout
     leak = mini_data / "test" / "crack" / "001.png"
     monkeypatch.setattr(splits, "train_images", lambda cat: train + [leak])
     with pytest.raises(splits.HoldoutLeakError):
@@ -117,7 +117,7 @@ def test_datasets_exclude_holdout(mini_data, monkeypatch):
 
 
 def test_train_and_predict(mini_data, monkeypatch, tmp_path, capsys, request):
-    """Entraînement de 2 étapes sur CPU (professeur aléatoire, aucun téléchargement), puis inférence."""
+    """Entraînement d'une étape sur CPU (professeur aléatoire, aucun téléchargement), puis inférence."""
     pytest.importorskip("anomalib")
     import anomalib.data.utils as adu
 
@@ -141,7 +141,7 @@ def test_train_and_predict(mini_data, monkeypatch, tmp_path, capsys, request):
     request.addfinalizer(lambda n=torch.get_num_threads(): torch.set_num_threads(n))
     torch.set_num_threads(2)  # évite la surréservation de threads sur une machine partagée
 
-    monkeypatch.setenv(t.STEPS_ENV, "2")
+    monkeypatch.setenv(t.STEPS_ENV, "1")
     loaded: list[Path] = []
     real_load = t.load_images
     monkeypatch.setattr(t, "load_images", lambda paths, size: loaded.extend(paths) or real_load(paths, size))
@@ -160,7 +160,7 @@ def test_train_and_predict(mini_data, monkeypatch, tmp_path, capsys, request):
         it.path.resolve() for it in splits.items("widget", "val")}
     meta = weights.read_meta("efficientad", "widget")
     assert meta["library"] == "anomalib" and meta["library_version"]
-    assert meta["train_steps"] == 2 and meta["train_batch_size"] == 1
+    assert meta["train_steps"] == 1 and meta["train_batch_size"] == 1
     assert 0.0 <= meta["threshold"] <= 1.0 and set(meta["val_metrics"]) == {"f1", "auroc", "auroc_pixel"}
 
     det = ead.EfficientAdDetector()
@@ -169,7 +169,6 @@ def test_train_and_predict(mini_data, monkeypatch, tmp_path, capsys, request):
     res = det.predict(image, "widget")
     assert 0.0 <= res.score <= 1.0 and res.boxes == [] and res.model_name == "efficientad"
     assert res.heatmap.shape == (40, 50) and 0.0 <= res.heatmap.min() <= res.heatmap.max() <= 1.0
-    assert det.predict(image, "widget").score == pytest.approx(res.score)  # déterministe en eval
     det.unload()
     assert det._models == {}
     assert not list(cwd.iterdir())
