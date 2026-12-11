@@ -188,6 +188,10 @@ cd frontend && pip install -r requirements.txt && INSPECTOR_API_URL=http://127.0
 | `INSPECTOR_FAKE` | api | `1` : enregistre les détecteurs factices | vide |
 | `INSPECTOR_API_URL` | ui | URL de l'API | `http://127.0.0.1:8000` (`http://backend:8000` en dev Docker) |
 | `INSPECTOR_DATA_DIR` | api, scripts | racine des données | `data/` à la racine du dépôt |
+| `INSPECTOR_WEIGHTS_DIR` | api, scripts | racine des poids entraînés | `/data/weights` (Docker), `weights/` sinon |
+| `INSPECTOR_WEIGHTS_REPO` | weights-sync, train | dépôt Hugging Face des poids | `Jihlrook/defect-inspector-weights` |
+| `INSPECTOR_WEIGHTS_REVISION` | weights-sync | révision du dépôt des poids | `main` |
+| `HF_TOKEN` | train | jeton Hugging Face en écriture, pour `make publish-weights` (`.env`) | vide |
 | `MEM_LIMIT` | api (prod) | limite mémoire du conteneur | `6g` |
 
 ## Données
@@ -298,6 +302,30 @@ make prod-down
 L'UI écoute sur le port 7860 de la VM ; l'`api` reste interne au réseau Compose. Le reverse proxy, le DNS
 et l'exposition au-delà de la VM ne relèvent pas de ce dépôt. `MEM_LIMIT` (6g par défaut) limite la
 mémoire de l'`api`.
+
+### Poids des modèles
+
+Les poids entraînés sont publiés sur un dépôt public du Hugging Face Hub
+([`Jihlrook/defect-inspector-weights`](https://huggingface.co/Jihlrook/defect-inspector-weights) par
+défaut, `INSPECTOR_WEIGHTS_REPO`), qui reprend l'arborescence `<modèle>/<catégorie>/` et `meta.json`.
+
+```bash
+make train MODEL=patchcore CATEGORIES=metal_nut           # machine d'entraînement (GPU)
+make publish-weights MODEL=patchcore CATEGORIES=metal_nut # HF_TOKEN en écriture dans .env
+```
+
+À chaque `make prod-up`, le service `weights-sync` démarre avant l'`api` :
+
+1. il télécharge les dossiers dont le `meta.json` publié diffère du local ou manque, d'abord à part puis
+   mis en place d'un seul renommage (jamais de poids partiels) ; les poids entraînés sur place et absents
+   du dépôt sont conservés ;
+2. il charge chaque détecteur pour chaque catégorie, ce qui télécharge dans le volume `hf-cache` les
+   modèles pré-entraînés (backbones, modèle Mistral) et vérifie que les poids se chargent ;
+3. l'`api` démarre ensuite, sans téléchargement au premier appel.
+
+Hub injoignable : les poids déjà présents sont conservés et l'`api` démarre quand même. Pour figer une
+version, `INSPECTOR_WEIGHTS_REVISION` accepte une branche, un tag ou un commit du dépôt. Les poids publiés
+sont dérivés de MVTec AD (CC BY-NC-SA 4.0, non commercial) ; ceux de YOLO sont aussi sous AGPL-3.0.
 
 ### Intégration et déploiement continus
 

@@ -24,6 +24,7 @@ Deux services Docker :
 | `backend/src/inspector/detectors/__init__.py` | Liste des détecteurs réels ; `register_available` n'enregistre que ceux qui ont des poids (Clipstral excepté). |
 | `backend/src/inspector/detectors/base.py` | `CategoryDetector` : poids chargés par catégorie au premier `predict`, latence de l'inférence seule, libération de la VRAM. |
 | `backend/src/inspector/weights.py` | Poids sous `INSPECTOR_WEIGHTS_DIR/<modèle>/<catégorie>/` et leur `meta.json` (version, date, seuil, métriques val). |
+| `backend/src/inspector/hub.py` | Poids sur le Hugging Face Hub : publication (`push`), synchronisation de la prod (`pull`) et préchauffage des détecteurs (`warmup`), lancés par le service `weights-sync`. |
 | `backend/src/inspector/calibration.py` | Seuil de décision calibré sur val (F1 maximal). |
 | `backend/src/inspector/data/splits.py` | Lecture des données préparées et du découpage ; garde-fou contre le holdout. |
 | `backend/src/inspector/benchmark.py` | Lecture de `results/benchmark.json`. |
@@ -55,6 +56,10 @@ calibre le seuil sur val (F1 maximal) puis écrit `meta.json` en dernier. `make 
 CATEGORIES=...` le lance dans le service Compose `train` (profil `tools`, GPU). Les volumes de poids
 et de cache portent les noms de ceux de la prod : sur la VM, l'api de prod lit directement les poids
 entraînés.
+
+Les poids sont publiés sur un dépôt public du Hugging Face Hub (`make publish-weights`). En prod, le
+service `weights-sync` les télécharge avant l'api (seulement ceux qui ont changé) puis charge chaque
+détecteur une fois, pour que les modèles pré-entraînés soient déjà dans le volume `hf-cache`.
 
 Sans `INSPECTOR_FAKE=1`, un détecteur n'est enregistré que s'il a des poids pour au moins une
 catégorie (Clipstral excepté), et `/health` répond 503 tant qu'aucun n'est enregistré.
