@@ -105,7 +105,10 @@ def choose_dtype(device: str, bf16_native: bool) -> str:
 
 def choose_device(cuda_available: bool, free_vram: int | None, dtype: str) -> str:
     """!"cuda" si la VRAM libre suffit pour les poids et une marge, "cpu" sinon.
+    @param cuda_available True si un GPU CUDA est utilisable (`torch.cuda.is_available()`).
     @param free_vram VRAM libre en octets (`torch.cuda.mem_get_info`), None si inconnue.
+    @param dtype Type des poids ("bfloat16", "float16"...), qui fixe leur taille en mémoire.
+    @return "cuda" ou "cpu".
     """
     if not cuda_available:
         return "cpu"
