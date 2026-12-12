@@ -122,6 +122,7 @@ class EfficientAdDetector(CategoryDetector):
 
     def _load_category(self, category: str, path) -> dict[str, Any]:
         """!Relit `efficientad.pt` (aucun téléchargement : le professeur est dans le fichier).
+        @param category catégorie MVTec (pour le message d'erreur si le fichier manque).
         @param path dossier des poids de la catégorie.
         @return état : modèle en mode eval, statistiques de normalisation, taille d'entrée.
         @throws WeightsMissingError `efficientad.pt` absent alors que meta.json est présent.
