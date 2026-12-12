@@ -119,7 +119,7 @@ l'[API HTTP](#api).
 
 ```
 backend/                   service api
-  Dockerfile               CUDA 12.6 + torch 2.14.1+cu126, cibles dev / prod
+  Dockerfile               python:3.11-slim + torch 2.14.1+cu126 (CUDA 12.6), cibles dev / prod
   src/inspector/core/      Result, registre, détecteurs factices
   src/inspector/pipeline/  schéma de graphe v1 et exécuteur
   src/inspector/api/       routes FastAPI et schémas JSON
@@ -302,6 +302,12 @@ make prod-down
 L'UI écoute sur le port 7860 de la VM ; l'`api` reste interne au réseau Compose. Le reverse proxy, le DNS
 et l'exposition au-delà de la VM ne relèvent pas de ce dépôt. `MEM_LIMIT` (6g par défaut) limite la
 mémoire de l'`api`.
+
+Les deux images partent de `python:3.11-slim-trixie` (Debian 13), épinglée par digest et mise à jour
+(`apt-get upgrade`) au build. L'`api` n'utilise pas d'image `nvidia/cuda` : CUDA 12.6 et cuDNN arrivent
+avec le wheel torch cu126 ; seul le pilote vient de l'hôte, monté par le NVIDIA Container Toolkit. Les
+conteneurs tournent en `read_only`, sans capacités, sous l'uid 10001. Pour vérifier les vulnérabilités :
+`docker scout quickview local://defect-inspector-api:prod`.
 
 ### Poids des modèles
 

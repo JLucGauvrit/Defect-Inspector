@@ -1,5 +1,14 @@
+# Hors de l'image : ni le Dockerfile (une modification ne doit pas invalider `COPY . .`), ni les
+# secrets ou caches.
+Dockerfile
+.dockerignore
+.env
 **/__pycache__
 *.pyc
+*.log
 .venv
 .pytest_cache
 .ruff_cache
+.mypy_cache
+.coverage
+htmlcov

@@ -6,10 +6,11 @@ interface Gradio.
 
 ## Architecture
 
-Deux services Docker :
+Deux services Docker, sur la même base `python:3.11-slim-trixie` épinglée par digest :
 
 - **api** (`backend/`) : FastAPI, CUDA et torch, sur le GPU. Il porte le registre des détecteurs,
-  l'inférence, l'exécution des pipelines et la lecture du benchmark.
+  l'inférence, l'exécution des pipelines et la lecture du benchmark. CUDA 12.6 et cuDNN viennent du
+  wheel torch cu126, pas d'une image `nvidia/cuda`.
 - **ui** (`frontend/`) : interface Gradio, sans torch ni GPU. Elle n'appelle que l'API, par HTTP.
 
 ## Organisation du code
