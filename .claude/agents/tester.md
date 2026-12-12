@@ -29,7 +29,14 @@ Dans l'ordre :
      attendre que http://127.0.0.1:7860 réponde 200 (au plus 5 min).
    - Playwright tourne dans un conteneur, sur le réseau du projet, jamais
      dans un venv local :
-     `docker run --rm --network defect-inspector-dev_default -v "<dossier des captures>:/out" -v "<script>:/s/shots.py" mcr.microsoft.com/playwright/python:v1.49.1-noble python /s/shots.py`
+     `MSYS_NO_PATHCONV=1 docker run --rm --network defect-inspector-dev_default -v "<dossier des captures>:/out" -v "<script>:/s/shots.py" mcr.microsoft.com/playwright/python:v1.49.1-noble sh -c 'pip install -q --break-system-packages playwright==1.49.1; python3 /s/shots.py'`
+     (l'image a les navigateurs mais pas le paquet Python). Un script prêt
+     existe peut-être déjà dans le scratchpad de la session (`shots.py`,
+     variables SHOTS_URL et SHOTS_OUT) : réutilise-le. Pièges connus :
+     `networkidle` ne se termine jamais avec Gradio (attendre `load` puis
+     l'onglet visible) ; à 390 px, Benchmark et Pipeline sont dans le menu
+     de débordement (`.overflow-menu > button`) ; la commande dure plus de
+     3 min : lance-la en arrière-plan.
      Le script (écrit dans le scratchpad, pas dans le dépôt) ouvre
      http://gradio:7860 à 1280 px puis à 390 px de large ; pour chaque
      onglet (Inspection, Comparaison, Benchmark, Pipeline) il clique
