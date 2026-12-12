@@ -24,6 +24,10 @@ class ApiError(Exception):
     """Erreur renvoyée par l'API, ou API injoignable. Le message est destiné à l'écran."""
 
     def __init__(self, message: str, status: int | None = None) -> None:
+        """!
+        @param message texte affiché à l'utilisateur (`detail` de l'API ou cause de l'échec réseau).
+        @param status code HTTP, ou None si l'API n'a pas répondu.
+        """
         super().__init__(message)
         ## Code HTTP, ou None si l'API n'a pas répondu.
         self.status = status
@@ -39,11 +43,17 @@ class Result:
     boxes: liste de (x1, y1, x2, y2, confiance) en pixels de l'image d'entrée.
     """
 
+    ## Score d'anomalie normalisé dans [0, 1].
     score: float
+    ## Verdict du détecteur à son seuil par défaut.
     is_defect: bool
+    ## Carte d'anomalie HxW float dans [0, 1], décodée du PNG, ou None.
     heatmap: np.ndarray | None = None
+    ## Boîtes (x1, y1, x2, y2, confiance) en pixels de l'image d'entrée.
     boxes: list[tuple[float, float, float, float, float]] = field(default_factory=list)
+    ## Temps d'inférence mesuré par l'API, en millisecondes.
     latency_ms: float = 0.0
+    ## Nom du modèle qui a produit le résultat.
     model_name: str = ""
 
 
@@ -51,18 +61,26 @@ class Result:
 class ModelInfo:
     """Détecteur disponible côté API."""
 
+    ## Nom dans le registre de l'API.
     name: str
+    ## Famille d'approche.
     family: str
+    ## True si l'entraînement utilise des images défectueuses.
     needs_defect_images: bool
 
 
 def _png(image: np.ndarray) -> bytes:
+    """!@return l'image HxWx3 uint8 encodée en PNG, pour l'envoi multipart."""
     buf = io.BytesIO()
     Image.fromarray(image).save(buf, format="PNG")
     return buf.getvalue()
 
 
 def _result(body: dict[str, Any]) -> Result:
+    """!Convertit une réponse JSON de l'API en `Result`.
+    @param body objet `InferResult` (heatmap en PNG 8 bits base64).
+    @return le résultat, heatmap ramenée en float dans [0, 1].
+    """
     heat = None
     if body.get("heatmap_png"):
         img = Image.open(io.BytesIO(base64.b64decode(body["heatmap_png"])))
@@ -76,9 +94,21 @@ class ApiClient:
     """Appels à l'API. `transport` permet de la simuler dans les tests."""
 
     def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None) -> None:
+        """!
+        @param base_url URL de l'API, par exemple http://api:8000.
+        @param transport transport httpx de remplacement (tests), ou None pour le réseau.
+        """
+        ## Client HTTP réutilisé pour tous les appels.
         self._http = httpx.Client(base_url=base_url, timeout=TIMEOUT, transport=transport)
 
     def _call(self, method: str, path: str, **kw) -> Any:
+        """!Envoie une requête et décode la réponse JSON.
+        @param method méthode HTTP.
+        @param path chemin de la route, par exemple /infer.
+        @param kw arguments transmis à `httpx.Client.request` (files, data...).
+        @return le corps JSON décodé.
+        @throws ApiError si l'API est injoignable ou répond une erreur (message tiré de `detail`).
+        """
         try:
             r = self._http.request(method, path, **kw)
         except httpx.HTTPError as exc:

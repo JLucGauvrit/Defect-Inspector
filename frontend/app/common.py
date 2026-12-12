@@ -12,15 +12,20 @@ from app.client import Result
 
 log = logging.getLogger("inspector.app")
 
+## Racine du front (dossier qui contient app/).
 ROOT = Path(__file__).resolve().parent.parent
+## Images d'exemple, un sous-dossier par catégorie (écrites par prepare_data.py).
 EXAMPLES_DIR = ROOT / "app" / "examples"
 
+## Les 15 catégories de MVTec AD.
 MVTEC_CATEGORIES = [
     "bottle", "cable", "capsule", "carpet", "grid", "hazelnut", "leather", "metal_nut",
     "pill", "screw", "tile", "toothbrush", "transistor", "wood", "zipper",
 ]
 
+## Dépôt du code, lien de l'en-tête.
 GITHUB_URL = "https://github.com/JLucGauvrit/Defect-Inspector"
+## Profil Hugging Face (poids publiés), lien de l'en-tête.
 HF_URL = "https://huggingface.co/Jihlrook"
 
 
@@ -39,6 +44,11 @@ def user_error(action: str, exc: Exception) -> gr.Error:
 
 
 def ensure_rgb(image: np.ndarray | None) -> np.ndarray:
+    """!Ramène l'image du composant Gradio en HxWx3 uint8 (niveaux de gris répliqués, canal alpha retiré).
+    @param image image reçue de Gradio, ou None si rien n'a été chargé.
+    @return image RGB contiguë.
+    @throws gr.Error si aucune image n'a été chargée.
+    """
     if image is None:
         raise gr.Error("Charge d'abord une image.", print_exception=False)
     img = np.asarray(image)
@@ -55,12 +65,22 @@ def _colormap(v: np.ndarray) -> np.ndarray:
 
 
 def _resized_heatmap(heatmap: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """!Redimensionne une heatmap (interpolation bilinéaire, précision 8 bits).
+    @param heatmap carte HxW dans [0, 1].
+    @param size (largeur, hauteur) cible, ordre PIL.
+    @return carte float32 dans [0, 1].
+    """
     h = np.clip(np.asarray(heatmap, dtype=np.float32), 0, 1)
     img = Image.fromarray((h * 255).astype(np.uint8)).resize(size, Image.BILINEAR)
     return np.asarray(img, dtype=np.float32) / 255.0
 
 
 def draw_boxes(image: np.ndarray, boxes: list) -> np.ndarray:
+    """!Dessine les boîtes en orange, avec leur confiance au-dessus.
+    @param image image HxWx3 uint8.
+    @param boxes boîtes (x1, y1, x2, y2, confiance) en pixels.
+    @return une copie annotée de l'image.
+    """
     pil = Image.fromarray(image)
     d = ImageDraw.Draw(pil)
     for x1, y1, x2, y2, conf in boxes:
@@ -96,4 +116,5 @@ def mask_image(image: np.ndarray, res: Result, threshold: float) -> np.ndarray |
 
 
 def clamp01(x: float) -> float:
+    """!@return `x` borné à [0, 1], en float Python."""
     return float(min(1.0, max(0.0, x)))

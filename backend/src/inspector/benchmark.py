@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _path() -> Path:
+    """!@return le chemin du fichier de benchmark : INSPECTOR_BENCHMARK_PATH, sinon results/benchmark.json."""
     return Path(os.environ.get("INSPECTOR_BENCHMARK_PATH", ROOT / "results" / "benchmark.json"))
 
 

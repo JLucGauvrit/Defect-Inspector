@@ -9,6 +9,7 @@ from app.common import (EXAMPLES_DIR, MVTEC_CATEGORIES, category_dropdown, clamp
                         ensure_rgb, mask_image, overlay, user_error)
 from app.client import Result, api, category_names, model_names
 
+## Vues proposées pour le résultat : image (avec boîtes), heatmap superposée, masque au seuil.
 VIEWS = ["Image", "Heatmap", "Masque"]
 
 
@@ -32,6 +33,11 @@ def _view(state: dict | None, view: str, threshold: float):
 
 
 def _verdict(res: Result | None, threshold: float):
+    """!Valeurs des champs Verdict, Score, Latence et Modèle utilisé.
+    @param res dernier résultat, ou None.
+    @param threshold seuil courant (non utilisé : le verdict affiche les deux classes avec le score).
+    @return (étiquettes {"Défaut", "OK"}, score, latence, modèle), ou des valeurs vides sans résultat.
+    """
     if res is None:
         return None, "", "", ""
     s = clamp01(res.score)
@@ -40,6 +46,12 @@ def _verdict(res: Result | None, threshold: float):
 
 
 def _details(res: Result | None, threshold: float, image) -> dict:
+    """!Contenu du panneau « Détails techniques ».
+    @param res dernier résultat, ou None.
+    @param threshold seuil choisi par l'utilisateur.
+    @param image image analysée, ou None.
+    @return dictionnaire affiché en JSON (vide sans résultat).
+    """
     if res is None:
         return {}
     return {
@@ -57,7 +69,7 @@ def _details(res: Result | None, threshold: float, image) -> dict:
 
 
 def example_rows(categories: list[str] | None = None) -> list[list[str]]:
-    """!Exemples Gradio : [chemin, catégorie] pour chaque image de app/examples/<cat>/.
+    """!Exemples Gradio : [chemin, catégorie] pour chaque image de `app/examples/<cat>/`.
 
     Le nom du sous-dossier donne la catégorie ; une image hors d'un dossier de catégorie est ignorée.
     @param categories catégories proposées par la liste déroulante ; toutes celles de MVTec AD si None.
@@ -68,6 +80,7 @@ def example_rows(categories: list[str] | None = None) -> list[list[str]]:
 
 
 def build() -> None:
+    """!Construit l'onglet : image, catégorie, modèle et seuil à gauche, résultat et verdict à droite."""
     models = model_names()
     categories = category_names()
     with gr.Row():
@@ -97,6 +110,7 @@ def build() -> None:
     state = gr.State(None)
 
     def analyze(img, cat, name, thr, v):
+        """Envoie l'image à l'API puis remplit les sorties ; le résultat est gardé dans `state`."""
         img = ensure_rgb(img)
         if not name:
             raise gr.Error("Aucun modèle disponible (API injoignable ou registre vide).", print_exception=False)
@@ -117,6 +131,7 @@ def build() -> None:
                 _details(st["result"], thr, st["image"]))
 
     def reset():
+        """Vide l'image, les sorties et l'état, et revient à la vue Image."""
         return None, None, None, "", "", "", {}, None, "Image"
 
     outs = [out_img, verdict, score, latency, used, details]

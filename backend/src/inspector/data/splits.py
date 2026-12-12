@@ -20,6 +20,10 @@ BACKEND = Path(__file__).resolve().parents[3]
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp")
 
 
+class SplitMissingError(LookupError):
+    """!Catégorie sans découpage commité (message destiné à l'utilisateur)."""
+
+
 class HoldoutLeakError(RuntimeError):
     """!Une image du holdout a été passée à l'entraînement ou à la calibration."""
 
@@ -64,22 +68,28 @@ def split_categories() -> list[str]:
 
 def load_split(category: str) -> dict:
     """!Découpage d'une catégorie.
-    @throws LookupError catégorie sans découpage (préparer les données d'abord).
+    @throws SplitMissingError catégorie sans découpage (préparer les données d'abord).
     """
     p = splits_dir() / f"{category}.json"
     if not p.is_file():
-        raise LookupError(f"Catégorie {category!r} sans découpage ({p.name} absent) : "
-                          f"lance make data. Disponibles : {split_categories()}")
+        raise SplitMissingError(f"Catégorie {category!r} sans découpage ({p.name} absent) : "
+                                f"lance make data. Disponibles : {split_categories()}")
     return json.loads(p.read_text(encoding="utf-8"))
 
 
 def _mask_for(category: str, rel: str) -> Path:
+    """!Chemin du masque de vérité terrain d'une image défectueuse (convention MVTec).
+    @param category catégorie MVTec.
+    @param rel chemin relatif de l'image, par exemple test/scratch/003.png.
+    @return `ground_truth/<défaut>/<nom>_mask.png` sous la racine de la catégorie.
+    """
     r = Path(rel)
     return category_root(category) / "ground_truth" / r.parent.name / f"{r.stem}_mask.png"
 
 
 def items(category: str, subset: str) -> list[Item]:
     """!Images de `val` ou `holdout`, triées par défaut puis par nom.
+    @param category catégorie MVTec.
     @param subset "val" ou "holdout".
     @throws ValueError subset inconnu.
     """
@@ -105,6 +115,7 @@ def holdout_paths(category: str) -> set[Path]:
 def assert_no_holdout(paths, category: str) -> None:
     """!Garde-fou : refuse toute image du holdout dans un ensemble d'entraînement ou de calibration.
     @param paths chemins des images utilisées.
+    @param category catégorie MVTec dont le holdout est vérifié.
     @throws HoldoutLeakError au moins une image appartient au holdout.
     """
     holdout = holdout_paths(category)

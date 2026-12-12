@@ -1,13 +1,23 @@
-# Teste (tests.yml) puis déploie en prod sur le homelab à chaque push sur main.
+# Vérifie (ci.yml : tests, lint, image ui ; la documentation n'y bloque pas) puis déploie en prod sur le homelab à chaque push sur main
+# qui touche autre chose que la documentation (publiée par docs.yml).
 # Prérequis (une fois) :
 #   - un runner auto-hébergé Linux enregistré sur le dépôt, avec Docker (compose v2), make
 #     et le NVIDIA Container Toolkit ; l'utilisateur du runner doit pouvoir lancer docker ;
-#   - facultatif : variable Actions MEM_LIMIT (6g par défaut).
+#   - facultatif : variables Actions MEM_LIMIT (6g par défaut), INSPECTOR_WEIGHTS_REPO (dépôt Hugging Face
+#     des poids, Jihlrook/defect-inspector-weights par défaut) et INSPECTOR_WEIGHTS_REVISION (main).
+#   Les poids sont téléchargés par le service weights-sync avant le démarrage de l'api.
 name: Déploiement
 
 on:
   push:
     branches: [main]
+    # Un push qui ne touche que ces fichiers ne reconstruit pas la prod.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "Doxyfile"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -19,19 +29,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    uses: ./.github/workflows/tests.yml
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      # Un avertissement Doxygen ne doit jamais empêcher la mise en prod.
+      docs-non-bloquante: true
 
   deploy:
-    needs: test
+    needs: ci
     runs-on: [self-hosted, linux]
+    # Sans limite, un build bloqué occupe le runner 6 h. Le premier build CUDA + torch est le plus long.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+
+      - name: Vérifier l'espace disque
+        # Disque plein = runner qui plante sans message clair (« No space left on device » puis perte de contact).
+        # Un build complet de l'image api depuis un cache vide demande environ 15 Go de cache BuildKit plus
+        # l'image (6 à 7 Go, exportée puis décompressée), pendant que l'ancienne image reste utilisée : 25 Go.
+        env:
+          MIN_FREE_GB: 25
+        run: |
+          docker system df
+          root=$(docker info --format '{{.DockerRootDir}}')
+          free_gb=$(df -BG --output=avail "$root" | tail -1 | tr -dc '0-9')
+          echo "Espace libre sur $root : ${free_gb} Go (minimum ${MIN_FREE_GB} Go)"
+          if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "::warning::Moins de ${MIN_FREE_GB} Go libres : purge du cache de build et des images inutilisées"
+            docker builder prune -af
+            docker image prune -f
+            free_gb=$(df -BG --output=avail "$root" | tail -1 | tr -dc '0-9')
+            echo "Après purge : ${free_gb} Go"
+            [ "$free_gb" -ge "$MIN_FREE_GB" ] || { echo "::error::Espace disque insuffisant : ${free_gb} Go libres, ${MIN_FREE_GB} Go nécessaires. Agrandir le disque de la VM."; exit 1; }
+          fi
 
       - name: Construire et démarrer
         run: make prod-up
         env:
           MEM_LIMIT: ${{ vars.MEM_LIMIT || '6g' }}
+          INSPECTOR_WEIGHTS_REPO: ${{ vars.INSPECTOR_WEIGHTS_REPO || 'Jihlrook/defect-inspector-weights' }}
+          INSPECTOR_WEIGHTS_REVISION: ${{ vars.INSPECTOR_WEIGHTS_REVISION || 'main' }}
 
       - name: Attendre que les conteneurs soient sains
         run: |
@@ -49,7 +86,8 @@ jobs:
           done
 
       - name: Vérifier le GPU
-        # Le conteneur api doit voir exactement une carte.
+        # Le conteneur api doit voir exactement une carte, et torch doit l'utiliser :
+        # nvidia-smi peut voir la carte alors que torch ne l'utilise pas (bibliothèques compat de l'image).
         run: |
           gpus=$(make -s gpu-check)
           echo "$gpus"
@@ -57,15 +95,19 @@ jobs:
             echo "::error::Le conteneur doit voir exactement une carte"
             exit 1
           fi
-
-      - name: Vérifier CUDA dans torch
-        # nvidia-smi peut voir la carte alors que torch ne l'utilise pas (bibliothèques compat de l'image).
-        run: |
           if ! docker exec defect-inspector-api python -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)"; then
             echo "::error::torch.cuda.is_available() est False dans defect-inspector-api"
             exit 1
           fi
 
-      - name: Nettoyer les anciennes images
+      - name: Nettoyer les anciennes images et le cache de build
+        # image prune ne touche pas au cache BuildKit, qui grossit à chaque build. Garder une semaine de cache
+        # (--filter until=168h) l'a fait monter à 15 Go et a rempli le disque de 50 Go pendant un déploiement :
+        # on le vide entièrement. Le build suivant est plus long (torch retéléchargé), mais part d'un disque propre.
+        # Jamais de prune des volumes : weights et hf-cache contiennent les poids de prod.
         if: always()
-        run: docker image prune -f
+        run: |
+          docker image prune -f
+          docker builder prune -af
+          docker system df
+          df -h "$(docker info --format '{{.DockerRootDir}}')"

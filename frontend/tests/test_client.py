@@ -1,3 +1,4 @@
+"""Tests du client HTTP de l'API, sur un transport httpx simulé (aucun réseau)."""
 import base64
 import io
 import json
@@ -14,6 +15,7 @@ IMG = np.zeros((8, 8, 3), dtype=np.uint8)
 
 
 def heat_png() -> str:
+    """Heatmap 2x2 en PNG 8 bits base64, comme celle renvoyée par l'API."""
     buf = io.BytesIO()
     Image.fromarray(np.array([[0, 255], [128, 64]], dtype=np.uint8)).save(buf, format="PNG")
     return base64.b64encode(buf.getvalue()).decode()
@@ -24,10 +26,12 @@ RESULT = {"score": 0.7, "is_defect": True, "heatmap_png": heat_png(),
 
 
 def client(handler) -> ApiClient:
+    """Client dont chaque requête est servie par `handler` au lieu du réseau."""
     return ApiClient("http://api", transport=httpx.MockTransport(handler))
 
 
 def test_infer_decodes_result():
+    """infer envoie le modèle en multipart et décode heatmap (dans [0, 1]) et boîtes."""
     seen = {}
 
     def handler(req: httpx.Request):
@@ -42,6 +46,7 @@ def test_infer_decodes_result():
 
 
 def test_pipeline_sends_graph_and_decodes_result():
+    """run_pipeline envoie le graphe en JSON et convertit `result` en `Result`."""
     graph = linear_graph("a", 0.5, "b", "verdict+heatmap")
 
     def handler(req: httpx.Request):
@@ -54,12 +59,14 @@ def test_pipeline_sends_graph_and_decodes_result():
 
 
 def test_linear_graph_shape():
+    """Sans classifieur, le graphe linéaire a trois nœuds (entrée, détecteur, sortie) et deux arêtes."""
     g = linear_graph("a", 0.5)
     assert g["version"] == 1 and [n["type"] for n in g["nodes"]] == ["input", "detector", "output"]
     assert len(g["edges"]) == 2
 
 
 def test_api_error_detail_is_shown():
+    """Une erreur de l'API devient ApiError, avec le `detail` en message et le code HTTP."""
     resp = httpx.Response(422, json={"detail": "Le graphe contient un cycle."})
     with pytest.raises(ApiError, match="cycle") as exc:
         client(lambda req: resp).run_pipeline({}, IMG, "bottle")
@@ -67,6 +74,7 @@ def test_api_error_detail_is_shown():
 
 
 def test_unreachable_api():
+    """API injoignable : ApiError « injoignable »."""
     def handler(req):
         raise httpx.ConnectError("refused")
 
@@ -75,6 +83,7 @@ def test_unreachable_api():
 
 
 def test_categories():
+    """categories interroge GET /categories et renvoie la liste."""
     def handler(req: httpx.Request):
         assert req.url.path == "/categories"
         return httpx.Response(200, json=["carpet", "screw"])
@@ -83,6 +92,7 @@ def test_categories():
 
 
 def test_category_names_empty_when_api_down(monkeypatch):
+    """category_names renvoie une liste vide si l'API ne répond pas : l'UI démarre quand même."""
     from app import client as c
 
     def down(req: httpx.Request):

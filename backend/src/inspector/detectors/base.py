@@ -6,15 +6,18 @@
   lourdes (anomalib, ultralytics, transformers) via `_setup()` ;
 - `predict(image, category)` charge au premier appel les poids de la catégorie
   (`_load_category`), puis mesure la latence autour de l'inférence seule (`_infer`) ;
-- `unload()` oublie les modèles chargés (`_release`) puis vide le cache CUDA.
+- `unload()` oublie les modèles chargés (`_release`), remet le détecteur dans l'état d'avant `load()`
+  puis rend la mémoire (`free_memory` : ramasse-miettes, cache CUDA, tas C sous Linux).
 
 Une sous-classe définit `name`, `family`, `needs_defect_images` et les méthodes `_setup`,
-`_load_category`, `_infer`, et si besoin `_release`.
+`_load_category`, `_infer`, et si besoin `_release` : tout ce que `_setup` ou `_load_category`
+gardent hors de `_models` doit y être oublié, sinon `unload()` ne rend pas la mémoire.
 """
 from __future__ import annotations
 
 import gc
 import logging
+import sys
 import time
 from typing import Any
 
@@ -59,6 +62,37 @@ def free_cuda() -> None:
         torch.cuda.empty_cache()
 
 
+def trim_heap() -> bool:
+    """!Rend au système la mémoire libre du tas C (`malloc_trim(0)` de la glibc), sous Linux seulement.
+
+    Sans cet appel, la mémoire libérée par Python et torch reste souvent réservée par l'allocateur
+    (fragmentation) : la RSS du processus ne baisse pas après `unload()`.
+    @return True si l'appel a eu lieu, False hors Linux ou sans glibc (musl, bibliothèque introuvable).
+    """
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        return False
+    return True
+
+
+def free_memory() -> None:
+    """!Rend la mémoire d'un modèle oublié : ramasse-miettes, cache CUDA, puis tas C (`trim_heap`).
+
+    torch n'est pas importé ici : s'il ne l'a jamais été, aucune mémoire CUDA n'est à rendre
+    (détecteurs factices, CI sans torch).
+    """
+    gc.collect()
+    torch = sys.modules.get("torch")
+    if torch is not None and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    trim_heap()
+
+
 class CategoryDetector:
     """!Détecteur dont les poids dépendent de la catégorie MVTec."""
 
@@ -72,6 +106,7 @@ class CategoryDetector:
     default_threshold: float = 0.5
 
     def __init__(self) -> None:
+        """!Crée un détecteur vide : rien n'est importé ni chargé avant `load()`."""
         ## Périphérique choisi par load() ("cuda" ou "cpu"), None avant load().
         self.device: str | None = None
         ## État chargé par catégorie (modèle, prétraitement, ...), rempli par _load_category.
@@ -86,6 +121,7 @@ class CategoryDetector:
 
     def _load_category(self, category: str, path) -> Any:
         """!Charge les poids d'une catégorie.
+        @param category catégorie MVTec.
         @param path dossier des poids, ou None pour un modèle sans poids.
         @return état passé à `_infer` (modèle, transformations, ...).
         """
@@ -100,6 +136,18 @@ class CategoryDetector:
     def _release(self) -> None:
         """!Libère ce que `_setup` a gardé en plus de `_models` (rien par défaut)."""
 
+    def vram_needed(self, category: str) -> int:
+        """!VRAM libre qu'il faudrait au prochain `predict` sur cette catégorie pour charger sur GPU.
+
+        Consulté par `inspector.pipeline.resident.DetectorCache` avant chaque prédiction : si la VRAM libre
+        est plus petite, les autres détecteurs chargés sont déchargés d'abord. À redéfinir par un détecteur
+        qui, faute de VRAM, se replierait sur CPU sans lever d'erreur (Clipstral) ; les autres manquent
+        de mémoire en levant `torch.cuda.OutOfMemoryError`, ce que le cache rattrape déjà.
+        @param category catégorie MVTec de la prochaine prédiction.
+        @return octets requis, 0 si rien n'est à charger sur GPU (0 par défaut).
+        """
+        return 0
+
     # --- contrat Detector ---
 
     def load(self) -> None:
@@ -113,11 +161,23 @@ class CategoryDetector:
         self._setup()
 
     def unload(self) -> None:
-        """!Oublie tous les modèles chargés et libère la VRAM."""
+        """!Oublie tous les modèles chargés et rend la mémoire (VRAM, RAM).
+
+        Le détecteur revient à l'état d'avant `load()` (`device` à None) : un `predict` sans nouveau
+        `load()` lève RuntimeError au lieu de travailler sur un périphérique oublié.
+        """
         self._models.clear()
         self._meta.clear()
         self._release()
-        free_cuda()
+        self.device = None
+        free_memory()
+
+    def _sync(self) -> None:
+        """Attend la fin des calculs GPU en cours, pour une latence exacte (sans effet sur CPU)."""
+        if self.device == "cuda":
+            import torch
+
+            torch.cuda.synchronize()
 
     def threshold(self, category: str) -> float:
         """!Seuil calibré sur val (meta.json), sinon `default_threshold` pour un modèle sans poids."""
@@ -125,7 +185,22 @@ class CategoryDetector:
         t = meta.get("threshold")
         return float(t) if t is not None else self.default_threshold
 
+    def prepare(self, category: str) -> None:
+        """!Charge les poids d'une catégorie sans prédire (préchauffage, voir `inspector.hub.warmup`).
+        @throws WeightsMissingError poids absents.
+        @throws SplitMissingError catégorie sans découpage.
+        """
+        if self.device is None:
+            raise RuntimeError(f"{self.name} : load() doit être appelé avant prepare()")
+        self._ensure(category)
+
     def _ensure(self, category: str) -> Any:
+        """!Renvoie l'état chargé d'une catégorie, en chargeant ses poids au premier appel.
+        @param category catégorie MVTec.
+        @return état produit par `_load_category`.
+        @throws SplitMissingError si la catégorie n'a pas de découpage.
+        @throws WeightsMissingError si les poids manquent (sauf modèle de `weights.WEIGHTS_OPTIONAL`).
+        """
         if category in self._models:
             return self._models[category]
         splits.load_split(category)  # catégorie inconnue : message clair
@@ -144,8 +219,10 @@ class CategoryDetector:
         if self.device is None:
             raise RuntimeError(f"{self.name} : load() doit être appelé avant predict()")
         state = self._ensure(category)
+        self._sync()
         t0 = time.perf_counter()
         score, heatmap, boxes = self._infer(state, image, category)
+        self._sync()
         latency = (time.perf_counter() - t0) * 1000
         score = float(np.clip(score, 0.0, 1.0))
         if heatmap is not None:

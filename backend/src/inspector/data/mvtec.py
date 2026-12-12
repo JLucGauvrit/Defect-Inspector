@@ -4,9 +4,11 @@ Le dépôt n'est pas lisible par `datasets.load_dataset()` (une seule colonne im
 on lit `samples.json`, on télécharge uniquement les fichiers des catégories demandées, puis on les
 range au format MVTec standard, lu directement par le datamodule MVTec d'Anomalib :
 
-    <racine>/<cat>/train/good/<nom>.png
-    <racine>/<cat>/test/<défaut>/<nom>.png
-    <racine>/<cat>/ground_truth/<défaut>/<nom>_mask.png
+```
+<racine>/<cat>/train/good/<nom>.png
+<racine>/<cat>/test/<défaut>/<nom>.png
+<racine>/<cat>/ground_truth/<défaut>/<nom>_mask.png
+```
 
 L'export ne contient que `train` (images saines) et `test`. Le test est coupé en deux, de façon
 reproductible et stratifiée par type de défaut : `val` (réglage des seuils, images de défauts pour
@@ -41,7 +43,7 @@ VAL_FRACTION = 0.5
 ## Fichiers du dépôt toujours téléchargés : index des images et attribution.
 META_FILES = ("samples.json", "license.txt", "readme.txt")
 
-# FiftyOne dédoublonne les noms en ajoutant « -<n> » : 003-93.png est le 003.png d'origine.
+## FiftyOne dédoublonne les noms en ajoutant `-<n>` : 003-93.png est le 003.png d'origine.
 _DEDUP_SUFFIX = re.compile(r"-\d+$")
 
 
@@ -173,7 +175,10 @@ def load_or_create_split(path: Path, samples: list[Sample], category: str, seed:
                          resplit: bool = False) -> dict:
     """!Relit le découpage enregistré, ou le crée et l'enregistre s'il n'existe pas.
 
-    @param path fichier JSON du découpage (configs/splits/<cat>.json).
+    @param path fichier JSON du découpage (`configs/splits/<cat>.json`).
+    @param samples échantillons lus par `parse_samples`.
+    @param category catégorie MVTec.
+    @param seed graine du découpage, utilisée seulement s'il est créé.
     @param resplit True pour recréer le découpage même s'il existe.
     @return le découpage, vérifié par check_split.
     """
@@ -308,7 +313,7 @@ def pick_examples(split: dict, n_good: int = 2, n_defect: int = 3) -> list[str]:
 
 
 def copy_examples(rel_paths: list[str], cat_root: Path, dest: Path) -> list[Path]:
-    """!Copie les exemples dans dest sous le nom <défaut>_<nom>.png ; retire les anciens.
+    """!Copie les exemples dans dest sous le nom `<défaut>_<nom>.png` ; retire les anciens.
 
     @return fichiers présents dans dest après la copie.
     """

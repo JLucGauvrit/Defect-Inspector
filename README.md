@@ -4,9 +4,9 @@
 
 **Détection de défauts industriels par vision : quatre familles d'approches comparées sur MVTec AD.**
 
-[![Tests](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/tests.yml/badge.svg?branch=dev)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/tests.yml)
+[![CI](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/ci.yml)
 [![Déploiement](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/deploy.yml)
-[![Documentation](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/docs.yml/badge.svg?branch=main)](https://jlucgauvrit.github.io/Defect-Inspector/)
+[![Documentation](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/docs.yml/badge.svg?branch=main)](https://docs-defect-inspector.gvrt.fr/namespaces.html)
 [![Licence : MIT](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
 
 [![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -22,7 +22,7 @@
 [Architecture](#architecture) ·
 [API](#api) ·
 [Déploiement](#déploiement) ·
-[Documentation](https://jlucgauvrit.github.io/Defect-Inspector/)
+[Documentation](https://docs-defect-inspector.gvrt.fr/namespaces.html)
 
 </div>
 
@@ -77,8 +77,8 @@ L'interface Gradio a quatre onglets :
 
 Côté plateforme :
 
-- une API d'inférence GPU avec un registre de détecteurs chargés et déchargés à la demande, et des
-  inférences sérialisées (un seul GPU) ;
+- une API d'inférence GPU avec un registre de détecteurs chargés au premier usage puis gardés en
+  mémoire (LRU borné par `INSPECTOR_MAX_LOADED`), et des inférences sérialisées (un seul GPU) ;
 - une préparation des données reproductible : découpage `val` / `holdout` stratifié, graine fixe,
   découpage commité ; le `holdout` n'est vu par aucun modèle ;
 - un environnement de dev conteneurisé avec rechargement à chaud (Compose Watch) ;
@@ -102,7 +102,7 @@ Côté plateforme :
 
 ```
 ┌──────────────────────┐   HTTP (JSON, multipart)   ┌──────────────────────────────┐
-│ ui — Gradio          │ ─────────────────────────▶ │ api — FastAPI + PyTorch      │
+│ ui : Gradio          │ ─────────────────────────▶ │ api : FastAPI + PyTorch      │
 │ python:3.11-slim     │                            │ CUDA 12.6, GPU               │
 │ sans torch ni GPU    │ ◀───────────────────────── │ registre · pipeline · bench  │
 │ port 7860 (publié)   │   score, heatmap PNG, …    │ port 8000 (interne)          │
@@ -188,7 +188,11 @@ cd frontend && pip install -r requirements.txt && INSPECTOR_API_URL=http://127.0
 | `INSPECTOR_FAKE` | api | `1` : enregistre les détecteurs factices | vide |
 | `INSPECTOR_API_URL` | ui | URL de l'API | `http://127.0.0.1:8000` (`http://backend:8000` en dev Docker) |
 | `INSPECTOR_DATA_DIR` | api, scripts | racine des données | `data/` à la racine du dépôt |
-| `MEM_LIMIT` | api (prod) | limite mémoire du conteneur | `6g` |
+| `INSPECTOR_WEIGHTS_DIR` | api, scripts | racine des poids entraînés | `/data/weights` (Docker), `weights/` sinon |
+| `INSPECTOR_WEIGHTS_REPO` | weights-sync, train | dépôt Hugging Face des poids | `Jihlrook/defect-inspector-weights` |
+| `INSPECTOR_WEIGHTS_REVISION` | weights-sync | révision du dépôt des poids | `main` |
+| `HF_TOKEN` | train | jeton Hugging Face en écriture, pour `make publish-weights` (`.env`) | vide |
+| `MEM_LIMIT` | api, weights-sync (prod) | limite mémoire du conteneur | `6g` |
 
 ## Données
 
@@ -304,12 +308,36 @@ Les deux images partent de `python:3.11-slim-trixie` (Debian 13), épinglée par
 avec le wheel torch cu126 ; seul le pilote vient de l'hôte, monté par le NVIDIA Container Toolkit. Les conteneurs tournent en `read_only`, sans capacités, sous l'uid 10001. Pour vérifier les
 vulnérabilités : `docker scout quickview local://defect-inspector-api:prod`.
 
+### Poids des modèles
+
+Les poids entraînés sont publiés sur un dépôt public du Hugging Face Hub
+([`Jihlrook/defect-inspector-weights`](https://huggingface.co/Jihlrook/defect-inspector-weights) par
+défaut, `INSPECTOR_WEIGHTS_REPO`), qui reprend l'arborescence `<modèle>/<catégorie>/` et `meta.json`.
+
+```bash
+make train MODEL=patchcore CATEGORIES=metal_nut           # machine d'entraînement (GPU)
+make publish-weights MODEL=patchcore CATEGORIES=metal_nut # HF_TOKEN en écriture dans .env
+```
+
+À chaque `make prod-up`, le service `weights-sync` démarre avant l'`api` :
+
+1. il télécharge les dossiers absents en local, ou dont le `meta.json` publié a un `trained_at` plus récent, d'abord à part puis
+   mis en place par renommage (jamais de poids partiels) ; des poids entraînés sur place, plus récents que la
+   version publiée ou absents du dépôt, sont conservés (un avertissement invite à les publier) ;
+2. il charge chaque détecteur une fois et prépare chaque catégorie, ce qui télécharge dans le volume `hf-cache` les
+   modèles pré-entraînés (backbones, modèle Mistral) et vérifie que les poids se chargent ;
+3. l'`api` démarre ensuite, sans téléchargement au premier appel.
+
+Hub injoignable : les poids déjà présents sont conservés et l'`api` démarre quand même. Pour figer une
+version, `INSPECTOR_WEIGHTS_REVISION` accepte une branche, un tag ou un commit du dépôt. Les poids publiés
+sont dérivés de MVTec AD (CC BY-NC-SA 4.0, non commercial) ; ceux de YOLO sont aussi sous AGPL-3.0.
+
 ### Intégration et déploiement continus
 
 | Workflow | Déclencheur | Action |
 |---|---|---|
-| [`tests.yml`](.github/workflows/tests.yml) | push sur `dev`, pull request vers `dev` | tests back et front (ubuntu-latest, détecteurs factices) |
-| [`deploy.yml`](.github/workflows/deploy.yml) | push sur `main`, manuel | `tests.yml`, puis `make prod-up` sur le runner auto-hébergé, attente de la santé des conteneurs, `gpu-check` |
+| [`ci.yml`](.github/workflows/ci.yml) | push sur `dev`, pull request vers `dev` ou `main`, manuel | tests et lint ruff back et front (ubuntu-latest, détecteurs factices), génération Doxygen en échec sur tout avertissement (sans bloquer le déploiement), build de l'image `ui` |
+| [`deploy.yml`](.github/workflows/deploy.yml) | push sur `main` (sauf doc seule), manuel | `ci.yml` (la doc n'y bloque pas), puis `make prod-up` sur le runner auto-hébergé, attente de la santé des conteneurs, `gpu-check` |
 | [`docs.yml`](.github/workflows/docs.yml) | push sur `main` touchant le code ou la doc, manuel | génération Doxygen et publication sur GitHub Pages |
 
 Prérequis sur l'hôte du runner : Docker + Compose v2, `make`, NVIDIA Container Toolkit, et un utilisateur
@@ -319,17 +347,17 @@ seulement si elle diffère de 6g).
 ## Documentation
 
 La documentation de référence est générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`,
-et publiée sur **[jlucgauvrit.github.io/Defect-Inspector](https://jlucgauvrit.github.io/Defect-Inspector/)**.
+et publiée sur **[docs-defect-inspector.gvrt.fr](https://docs-defect-inspector.gvrt.fr/namespaces.html)**.
 
 ```bash
-doxygen Doxyfile   # puis ouvrir docs/html/index.html (Graphviz requis pour les diagrammes)
+bash docs/build.sh   # puis ouvrir docs/html/index.html (Doxygen, et Graphviz pour les diagrammes)
 ```
 
 ## Contribuer
 
 - Branches : `main` (production, déployée automatiquement), `dev` (intégration), branches de travail
   `feat/…`, `fix/…`, `ci/…` fusionnées dans `dev`.
-- Toute pull request vers `dev` doit passer les tests.
+- Toute pull request vers `dev` ou `main` doit passer la CI (`ci.yml`).
 - Tout nouvel élément public est documenté (docstring Doxygen). En cas de changement d'architecture,
   mettre à jour `docs/mainpage.md`.
 

@@ -8,8 +8,8 @@ Routes :
   - POST /pipeline/run   : image + catégorie + graphe JSON (schéma v1) -> étapes et verdict
   - GET  /benchmark      : contenu de results/benchmark.json
 
-Les inférences passent une par une (verrou) : un seul GPU, et chaque modèle est
-chargé puis déchargé.
+Les inférences passent une par une (verrou) : un seul GPU. Chaque modèle est chargé au premier
+usage puis gardé (voir `inspector.pipeline.resident`), et tous sont déchargés à l'arrêt.
 """
 from __future__ import annotations
 
@@ -30,18 +30,33 @@ from inspector.api.schemas import Benchmark, InferResult, ModelInfo, PipelineRes
 from inspector.core.registry import available, get
 from inspector.data import splits
 from inspector.pipeline import graph as g
+from inspector.pipeline import resident
 
 log = logging.getLogger("inspector")
 
+## Sérialise les inférences : un seul GPU, partagé par les détecteurs gardés chargés.
 _gpu_lock = threading.Lock()
+
+## Ressources absentes signalées à l'utilisateur par un 404 : modèle inconnu, poids non entraînés, catégorie
+## sans découpage. Toute autre exception (bug d'un détecteur, KeyError compris) donne un 500 journalisé.
+_MISSING = (g.UnknownModelError, weights.WeightsMissingError, splits.SplitMissingError)
 
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    """!Au démarrage, configure les journaux et remplit le registre des détecteurs (`bootstrap.setup`) ;
+    à l'arrêt, décharge les détecteurs gardés chargés.
+
+    Aucun modèle n'est chargé au démarrage : le premier appel à chaque modèle paie son chargement.
+    """
     logging.basicConfig(level=logging.INFO)
     bootstrap.setup()
-    log.info("Modèles disponibles : %s", available())
-    yield
+    log.info("Modèles disponibles : %s (au plus %d chargés à la fois)", available(),
+             resident.CACHE.max_loaded)
+    try:
+        yield
+    finally:
+        resident.CACHE.clear()  # son verrou attend la fin d'une inférence en cours
 
 
 ## Application ASGI servie par uvicorn.
@@ -49,6 +64,11 @@ app = FastAPI(title="Defect Inspector API", version="1", lifespan=_lifespan)
 
 
 def _read_image(data: bytes) -> np.ndarray:
+    """!Décode une image envoyée par le client.
+    @param data contenu brut du fichier (PNG, JPEG...).
+    @return image HxWx3 uint8 RGB contiguë.
+    @throws HTTPException 422 si le contenu n'est pas une image lisible.
+    """
     try:
         img = Image.open(io.BytesIO(data)).convert("RGB")
     except (UnidentifiedImageError, OSError) as exc:
@@ -57,6 +77,7 @@ def _read_image(data: bytes) -> np.ndarray:
 
 
 def _first_line(exc: Exception) -> str:
+    """!@return la première ligne du message de `exc` (ou le nom de sa classe), pour un `detail` HTTP court."""
     text = str(exc).strip()
     return text.splitlines()[0] if text else type(exc).__name__
 
@@ -109,14 +130,14 @@ def categories() -> list[str]:
 
 @app.post("/infer", response_model=InferResult)
 def infer(image: UploadFile = File(...), model: str = Form(...), category: str = Form(...)) -> InferResult:
-    """Analyse une image avec un modèle : chargement, prédiction, déchargement."""
+    """Analyse une image avec un modèle, chargé à la première requête puis gardé en mémoire."""
     if model not in available():
         raise HTTPException(404, f"Modèle inconnu : {model!r}. Disponibles : {available()}")
     img = _read_image(image.file.read())
     try:
         with _gpu_lock:
             res = g.infer(model, img, category)
-    except LookupError as exc:  # poids absents, catégorie sans découpage
+    except _MISSING as exc:
         raise HTTPException(404, _first_line(exc)) from exc
     except Exception as exc:
         log.exception("Inférence %s échouée", model)
@@ -138,9 +159,7 @@ def pipeline_run(image: UploadFile = File(...), category: str = Form(...),
             r = g.run(spec, img, category)
     except g.GraphError as exc:
         raise HTTPException(422, str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(404, exc.args[0] if exc.args else "Modèle inconnu.") from exc
-    except LookupError as exc:  # poids absents, catégorie sans découpage
+    except _MISSING as exc:
         raise HTTPException(404, _first_line(exc)) from exc
     except Exception as exc:
         log.exception("Pipeline échoué")

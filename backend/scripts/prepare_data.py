@@ -20,11 +20,13 @@ import os
 import sys
 from pathlib import Path
 
+## Dossier backend/ (ajouté au chemin d'import pour `inspector`, sans installation).
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 
 from inspector.data import mvtec  # noqa: E402
 
+## Catégories acceptées par --categories : les 15 de MVTec AD.
 CATEGORIES = [
     "bottle", "cable", "capsule", "carpet", "grid", "hazelnut", "leather", "metal_nut",
     "pill", "screw", "tile", "toothbrush", "transistor", "wood", "zipper",
@@ -32,6 +34,12 @@ CATEGORIES = [
 
 
 def main(argv: list[str] | None = None) -> int:
+    """!Télécharge les images manquantes, installe l'arborescence MVTec, puis écrit découpages et exemples.
+
+    Un découpage déjà commité est relu tel quel, sauf avec --resplit.
+    @param argv arguments de la ligne de commande (sys.argv si None).
+    @return code de sortie (0).
+    """
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--categories", nargs="+", required=True, choices=CATEGORIES, metavar="CAT",
                    help=f"catégories MVTec ({', '.join(CATEGORIES)})")

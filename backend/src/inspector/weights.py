@@ -31,6 +31,10 @@ class WeightsMissingError(LookupError):
     """!Poids absents pour un modèle et une catégorie (message destiné à l'utilisateur)."""
 
     def __init__(self, model: str, category: str) -> None:
+        """!
+        @param model nom du modèle.
+        @param category catégorie MVTec demandée.
+        """
         super().__init__(f"Poids absents pour {model}/{category} : lance make train")
         ## Nom du modèle.
         self.model = model
@@ -54,11 +58,14 @@ def has_weights(model: str, category: str) -> bool:
 
 
 def categories_with_weights(model: str) -> list[str]:
-    """!Catégories pour lesquelles le modèle a des poids complets, triées."""
+    """!Catégories pour lesquelles le modèle a des poids complets, triées.
+
+    Les dossiers cachés (`.screw.old`, laissés par un remplacement interrompu) ne comptent pas.
+    """
     root = weights_dir() / model
     if not root.is_dir():
         return []
-    return sorted(p.name for p in root.iterdir() if (p / META).is_file())
+    return sorted(p.name for p in root.iterdir() if not p.name.startswith(".") and (p / META).is_file())
 
 
 def require(model: str, category: str) -> Path:
@@ -83,13 +90,18 @@ def write_meta(model: str, category: str, *, library: str, library_version: str 
                extra: dict[str, Any] | None = None) -> Path:
     """!Écrit meta.json, à appeler une fois tous les fichiers de poids en place.
 
+    @param model nom du modèle.
+    @param category catégorie MVTec.
     @param library bibliothèque d'entraînement (anomalib, ultralytics, transformers).
     @param library_version version installée, None si inconnue.
     @param threshold seuil de décision calibré sur val, dans l'espace du score [0, 1].
     @param val_metrics métriques mesurées sur val ; une valeur non calculée vaut None.
     @param extra champs propres au modèle (taille d'entrée, classes, ...).
     @return chemin de meta.json.
+    @throws ValueError seuil hors de [0, 1].
     """
+    if not 0.0 <= float(threshold) <= 1.0:
+        raise ValueError(f"seuil hors de [0, 1] : {threshold} (le score est normalisé)")
     d = model_dir(model, category)
     d.mkdir(parents=True, exist_ok=True)
     meta = {"model": model, "category": category, "library": library,

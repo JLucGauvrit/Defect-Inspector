@@ -4,8 +4,9 @@ MODEL ?= patchcore
 MODELS = patchcore efficientad yolo11n clipstral
 BATCH_SIZE ?= 4
 TRAIN = docker compose run --rm --build train
+WEIGHTS_MODELS ?= $(MODELS)
 
-.PHONY: dev down logs test data train train-all prod-up prod-down prod-logs gpu-check
+.PHONY: dev down logs test data train train-all publish-weights pull-weights prod-up prod-down prod-logs gpu-check
 
 dev:        ## UI + API en local avec le GPU, code synchronisé (Compose Watch), rechargement auto
 	docker compose up --build --watch
@@ -30,6 +31,12 @@ train-all:  ## tous les modèles, l'un après l'autre, sur CATEGORIES
 	set -e; for m in $(MODELS); do \
 	  $(TRAIN) scripts/train.py --model $$m --categories $(CATEGORIES) --batch-size $(BATCH_SIZE); \
 	done
+
+publish-weights:  ## publie les poids de MODEL pour CATEGORIES sur le Hub (HF_TOKEN en écriture dans .env)
+	$(TRAIN) -m inspector.hub push --model $(MODEL) --categories $(CATEGORIES)
+
+pull-weights:     ## télécharge les poids publiés dans le volume local, puis préchauffe les détecteurs
+	$(TRAIN) -m inspector.hub sync
 
 prod-up:    ## --remove-orphans : retire l'ancien conteneur unique defect-inspector
 	$(PROD) up -d --build --remove-orphans

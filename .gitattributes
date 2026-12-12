@@ -1,0 +1,2 @@
+# Scripts shell toujours en LF, même extraits sous Windows (core.autocrlf) : bash refuse les CRLF.
+*.sh text eol=lf

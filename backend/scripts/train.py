@@ -21,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 
+## Dossier backend/ ; src/ et scripts/ sont ajoutés au chemin d'import.
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 sys.path.insert(0, str(BACKEND / "scripts"))
@@ -50,6 +51,10 @@ def parse_categories(values: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """!Vérifie les catégories (découpage et données présents) puis entraîne le modèle sur chacune.
+    @param argv arguments de la ligne de commande (sys.argv si None).
+    @return 0 si tout s'est entraîné, 2 si le module d'entraînement du modèle n'existe pas encore.
+    """
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--model", required=True, choices=sorted(TRAINERS))
     p.add_argument("--categories", nargs="+", required=True, metavar="CAT",

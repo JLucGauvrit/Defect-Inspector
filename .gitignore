@@ -14,3 +14,6 @@ docs/html/
 
 # Poids entraînés hors Docker (INSPECTOR_WEIGHTS_DIR par défaut)
 /weights/
+
+# Worktrees des sous-agents Claude Code
+/.claude/worktrees/
