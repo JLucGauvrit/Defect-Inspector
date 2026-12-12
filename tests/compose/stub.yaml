@@ -1,0 +1,28 @@
+# Surcharge de docker-compose.prod.yaml pour tests/compose/check_prod.sh : images bouchons
+# (tests/compose/stub/Dockerfile), sans GPU, noms de conteneurs, images et ports propres au test,
+# pour ne rien toucher de la prod ni du dev sur la même machine. Le reste vient du vrai fichier :
+# hardening, read_only, depends_on, et surtout quel service construit quoi.
+services:
+  weights-sync:
+    image: defect-inspector-api:compose-test
+    container_name: defect-inspector-test-weights-sync
+    deploy: !reset {}
+    mem_limit: 256m
+
+  api:
+    build:
+      context: tests/compose/stub
+      target: prod
+    image: defect-inspector-api:compose-test
+    container_name: defect-inspector-test-api
+    deploy: !reset {}
+    mem_limit: 256m
+
+  ui:
+    build:
+      context: tests/compose/stub
+      target: ui
+    image: defect-inspector-ui:compose-test
+    container_name: defect-inspector-test-ui
+    ports: !reset []
+    mem_limit: 256m

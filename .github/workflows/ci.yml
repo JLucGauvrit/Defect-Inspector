@@ -1,7 +1,7 @@
-# Vérifications sans déploiement : tests et lint des deux services, documentation, image ui.
+# Vérifications sans déploiement : tests et lint des deux services, documentation, compose de prod, image ui.
 # Lancé pour chaque pull request vers dev ou main et à chaque push sur dev (fusions comprises).
 # deploy.yml l'appelle aussi avant de déployer main, avec docs-non-bloquante: true : la
-# documentation n'y bloque jamais le déploiement (tests, lint et image ui le bloquent toujours).
+# documentation n'y bloque jamais le déploiement (tests, lint, compose et image ui le bloquent toujours).
 name: CI
 
 on:
@@ -76,6 +76,17 @@ jobs:
 
       - name: Générer la documentation
         run: bash docs/build.sh --strict
+
+  compose:
+    # docker-compose.prod.yaml : un seul build de l'image api, weights-sync sans build ni pull, ordre de
+    # démarrage ; puis `up --wait` réel avec des images bouchons (tests/compose/). Bloque le déploiement.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Vérifier le compose de prod
+        run: bash tests/compose/check_prod.sh
 
   image-ui:
     # L'image api (CUDA + torch, plusieurs Go) n'est construite qu'au déploiement, sur le runner du homelab.
