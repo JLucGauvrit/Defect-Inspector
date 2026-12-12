@@ -129,7 +129,7 @@ DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-def display_name(name: str) -> str:
+def display_name(name: str | None) -> str:
     """!Nom d'affichage d'un modèle, par exemple « PatchCore » pour `patchcore`.
     @param name identifiant du modèle ; None ou chaîne vide donnent une chaîne vide.
     @return le nom d'affichage, ou `name` tel quel s'il n'est pas connu.
@@ -156,10 +156,14 @@ def load_example(rows: list[list[str]], evt: gr.SelectData) -> tuple[np.ndarray,
     @param rows lignes `[chemin, catégorie]` affichées dans la galerie (voir example_rows).
     @param evt événement de sélection Gradio ; `evt.index` désigne la ligne cliquée.
     @return (image HxWx3 uint8, catégorie de la ligne).
+    @throws gr.Error si le fichier d'exemple est absent ou illisible.
     """
     path, cat = rows[evt.index]
-    with Image.open(path) as im:
-        arr = np.array(im.convert("RGB"), dtype=np.uint8)
+    try:
+        with Image.open(path) as im:
+            arr = np.array(im.convert("RGB"), dtype=np.uint8)
+    except OSError as exc:
+        raise user_error(f"Chargement de l'exemple {Path(path).name}", exc) from exc
     return arr, cat
 
 

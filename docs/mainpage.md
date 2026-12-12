@@ -34,7 +34,7 @@ Deux services Docker :
 | `backend/src/inspector/api/schemas.py` | Schémas JSON de l'API et encodage de la heatmap (PNG 8 bits). |
 | `frontend/app/client.py` | Client HTTP de l'API : seul lien entre l'interface et les modèles. |
 | `frontend/app/app.py` | Assemblage de l'interface Gradio. |
-| `frontend/app/common.py` | Rendu des images (heatmap, masque, boîtes) et erreurs partagés par les onglets. |
+| `frontend/app/common.py` | Rendu des images (heatmap, masque, boîtes), erreurs, noms d'affichage des modèles (`display_name`), exemples et galerie d'exemples (`example_rows`, `example_gallery`) partagés par les onglets. |
 | `frontend/app/tabs/` | Onglets Inspection, Comparaison, Benchmark et Pipeline. |
 
 ## Flux d'une inspection

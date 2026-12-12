@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 import gradio as gr
 import numpy as np
+import pytest
+from gradio import helpers
 from PIL import Image
 
 from app import common
@@ -57,12 +59,32 @@ def test_example_gallery_none_without_examples(tmp_path, monkeypatch):
 
 
 def test_example_gallery_returns_gallery_with_examples(tmp_path, monkeypatch):
-    """Avec des exemples, une galerie non interactive est renvoyée."""
+    """Avec des exemples, une galerie non interactive est renvoyée, et son clic est câblé correctement."""
     _png(tmp_path / "screw" / "good_000.png", (10, 10, 10))
     monkeypatch.setattr(common, "EXAMPLES_DIR", tmp_path)
-    with gr.Blocks():
+    with gr.Blocks() as demo:
         image = gr.Image()
         category = gr.Dropdown(["screw"])
         gallery = common.example_gallery(["screw"], image, category)
     assert isinstance(gallery, gr.Gallery)
     assert gallery.interactive is False
+
+    # L'unique événement créé : privé, sorties [image, category], SelectData injecté.
+    events = [f for f in demo.fns.values() if f.fn is not None and f.fn.__name__ == "_pick"]
+    assert len(events) == 1
+    ev = events[0]
+    assert ev.api_visibility == "private"
+    assert ev.outputs == [image, category]
+    inputs, _, ev_idx, _ = helpers.special_args(
+        ev.fn, [], None, gr.SelectData(gallery, {"index": 0, "value": None, "selected": True}))
+    assert ev_idx == 0
+    img, cat = ev.fn(*inputs)
+    assert cat == "screw"
+    assert img.dtype == np.uint8
+
+
+def test_load_example_missing_file_raises_gradio_error(tmp_path):
+    """Un fichier d'exemple absent donne une gr.Error lisible, pas une exception brute."""
+    rows = [[str(tmp_path / "absent.png"), "screw"]]
+    with pytest.raises(gr.Error):
+        common.load_example(rows, SimpleNamespace(index=0))
