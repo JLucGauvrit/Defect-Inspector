@@ -10,8 +10,10 @@ import pandas as pd
 
 from app.client import ApiError, api
 
+## Colonnes du tableau de résultats, dans l'ordre d'affichage.
 COLUMNS = ["Modèle", "Famille", "AUROC image", "AUROC pixel", "F1", "Latence (ms)",
            "Images de défauts requises"]
+## Valeur des filtres qui désactive le filtrage.
 ALL = "Tous"
 
 
@@ -24,10 +26,17 @@ def load_rows() -> tuple[list[dict], str]:
 
 
 def _num(x):
+    """!@return `x` en float si c'est un nombre (booléens exclus), sinon None (cellule vide)."""
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
 
 def _filter(rows: list[dict], dataset: str, hardware: str) -> list[dict]:
+    """!Garde les lignes du dataset et du matériel choisis.
+    @param rows lignes du benchmark.
+    @param dataset nom du dataset, ou `ALL`.
+    @param hardware "CPU", "GPU" (casse ignorée) ou `ALL`.
+    @return les lignes retenues.
+    """
     out = rows
     if dataset != ALL:
         out = [r for r in out if r.get("dataset") == dataset]
@@ -37,6 +46,10 @@ def _filter(rows: list[dict], dataset: str, hardware: str) -> list[dict]:
 
 
 def _frames(rows: list[dict]):
+    """!Prépare les données des trois affichages.
+    @param rows lignes déjà filtrées.
+    @return (tableau, AUROC par catégorie, AUROC selon la latence), en DataFrames pandas.
+    """
     table = pd.DataFrame(
         [{"Modèle": r["model"], "Famille": r.get("family") or None,
           "AUROC image": _num(r.get("auroc_image")), "AUROC pixel": _num(r.get("auroc_pixel")),
@@ -56,6 +69,9 @@ def _frames(rows: list[dict]):
 
 
 def build(demo: gr.Blocks) -> None:
+    """!Construit l'onglet : filtres, tableau et graphiques, rechargés au démarrage de la page.
+    @param demo application, pour l'événement de chargement de page.
+    """
     msg = gr.Markdown(visible=False)
     with gr.Row():
         dataset = gr.Dropdown([ALL], value=ALL, label="Dataset")
@@ -69,6 +85,7 @@ def build(demo: gr.Blocks) -> None:
                                  title="Précision (AUROC image) vs latence", y_lim=[0, 1])
 
     def update(ds, hw):
+        """Relit le benchmark via l'API, met à jour la liste des datasets et les trois affichages."""
         rows, err = load_rows()
         datasets = [ALL] + sorted({r["dataset"] for r in rows if r.get("dataset")})
         ds = ds if ds in datasets else ALL

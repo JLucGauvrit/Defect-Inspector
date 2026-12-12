@@ -78,12 +78,18 @@ def load_split(category: str) -> dict:
 
 
 def _mask_for(category: str, rel: str) -> Path:
+    """!Chemin du masque de vérité terrain d'une image défectueuse (convention MVTec).
+    @param category catégorie MVTec.
+    @param rel chemin relatif de l'image, par exemple test/scratch/003.png.
+    @return `ground_truth/<défaut>/<nom>_mask.png` sous la racine de la catégorie.
+    """
     r = Path(rel)
     return category_root(category) / "ground_truth" / r.parent.name / f"{r.stem}_mask.png"
 
 
 def items(category: str, subset: str) -> list[Item]:
     """!Images de `val` ou `holdout`, triées par défaut puis par nom.
+    @param category catégorie MVTec.
     @param subset "val" ou "holdout".
     @throws ValueError subset inconnu.
     """
@@ -109,6 +115,7 @@ def holdout_paths(category: str) -> set[Path]:
 def assert_no_holdout(paths, category: str) -> None:
     """!Garde-fou : refuse toute image du holdout dans un ensemble d'entraînement ou de calibration.
     @param paths chemins des images utilisées.
+    @param category catégorie MVTec dont le holdout est vérifié.
     @throws HoldoutLeakError au moins une image appartient au holdout.
     """
     holdout = holdout_paths(category)

@@ -30,6 +30,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Vérifier l'espace disque
+        # Le build CUDA + torch demande plusieurs Go ; disque plein = runner qui plante sans message clair.
+        run: |
+          docker system df
+          root=$(docker info --format '{{.DockerRootDir}}')
+          free_gb=$(df -BG --output=avail "$root" | tail -1 | tr -dc '0-9')
+          echo "Espace libre sur $root : ${free_gb} Go"
+          if [ "$free_gb" -lt 15 ]; then
+            echo "::warning::Moins de 15 Go libres : purge du cache de build Docker"
+            docker builder prune -af
+            docker image prune -f
+            free_gb=$(df -BG --output=avail "$root" | tail -1 | tr -dc '0-9')
+            echo "Après purge : ${free_gb} Go"
+            [ "$free_gb" -ge 15 ] || { echo "::error::Espace disque insuffisant (${free_gb} Go libres)"; exit 1; }
+          fi
+
       - name: Construire et démarrer
         run: make prod-up
         env:
@@ -70,6 +86,11 @@ jobs:
             exit 1
           fi
 
-      - name: Nettoyer les anciennes images
+      - name: Nettoyer les anciennes images et le cache de build
+        # image prune ne touche pas au cache BuildKit, qui grossit à chaque build ; on garde une semaine de cache.
+        # Jamais de prune des volumes : weights et hf-cache contiennent les poids de prod.
         if: always()
-        run: docker image prune -f
+        run: |
+          docker image prune -f
+          docker builder prune -f --filter until=168h
+          docker system df

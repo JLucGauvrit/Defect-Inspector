@@ -90,6 +90,9 @@ def build_model(pre_trained: bool, backbone: str = BACKBONE, layers=LAYERS, num_
     """!Construit le `PatchcoreModel` PyTorch d'anomalib (import lourd ici seulement).
     @param pre_trained True à l'entraînement (poids ImageNet téléchargés par timm dans HF_HOME),
            False au rechargement : les poids viennent alors du checkpoint.
+    @param backbone réseau extracteur de caractéristiques (nom timm).
+    @param layers couches du réseau dont les caractéristiques forment les patchs.
+    @param num_neighbors nombre de plus proches voisins utilisés pour le score.
     @return module torch, banque de mémoire vide.
     """
     from anomalib.models.image.patchcore.torch_model import PatchcoreModel
@@ -102,19 +105,28 @@ def build_model(pre_trained: bool, backbone: str = BACKBONE, layers=LAYERS, num_
 class _State:
     """Modèle chargé pour une catégorie et ses bornes de normalisation."""
 
+    ## Modèle anomalib avec sa banque de mémoire, en mode évaluation.
     model: Any
+    ## Côté de l'image carrée en entrée du réseau, en pixels.
     image_size: int
+    ## Score image brut ramené à 0 par la normalisation.
     image_min: float
+    ## Score image brut ramené à 1 par la normalisation.
     image_max: float
+    ## Score pixel brut ramené à 0 dans la heatmap.
     pixel_min: float
+    ## Score pixel brut ramené à 1 dans la heatmap.
     pixel_max: float
 
 
 class PatchCoreDetector(CategoryDetector):
     """!PatchCore : plus proche voisin dans une banque de patchs sains, une banque par catégorie."""
 
+    ## Nom dans le registre et dossier des poids.
     name = "patchcore"
+    ## Famille d'approche affichée dans l'UI.
     family = "Banque de mémoire"
+    ## Entraîné sur les seules images saines.
     needs_defect_images = False
 
     def _setup(self) -> None:
@@ -124,6 +136,7 @@ class PatchCoreDetector(CategoryDetector):
 
     def _load_category(self, category: str, path) -> _State:
         """!Recharge `patchcore.pt` sans retélécharger le réseau (`pre_trained=False`).
+        @param category catégorie MVTec.
         @param path dossier des poids de la catégorie.
         @return état passé à `_infer`.
         """

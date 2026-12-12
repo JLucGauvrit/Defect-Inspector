@@ -21,8 +21,11 @@ import numpy as np
 from inspector.core.registry import available, get
 from inspector.core.result import Result
 
+## Version du schéma JSON acceptée (champ `version` du graphe).
 SCHEMA_VERSION = 1
+## Types de nœud reconnus.
 NODE_TYPES = {"input", "detector", "classifier", "output"}
+## Modes de sortie du nœud `output` : verdict seul, ou verdict et heatmap.
 OUTPUT_MODES = ("verdict", "verdict+heatmap")
 
 
@@ -35,6 +38,7 @@ class UnknownModelError(LookupError):
 
 
 def _check_model(name: str) -> None:
+    """!@throws UnknownModelError si `name` n'est pas dans le registre."""
     if name not in available():
         raise UnknownModelError(f"Modèle inconnu : {name!r}. Disponibles : {available()}")
 
@@ -84,6 +88,13 @@ def _check_node(n: dict[str, Any]) -> None:
 
 
 def _order(graph: dict[str, Any]) -> list[dict[str, Any]]:
+    """!Valide le graphe et trie ses nœuds dans l'ordre d'exécution (tri topologique de Kahn).
+    @param graph graphe JSON (version, nodes, edges).
+    @return les nœuds, chaque nœud après ceux dont il dépend.
+    @throws GraphError si le format est invalide, si une arête vise un nœud inconnu, s'il y a un cycle,
+            ou s'il n'y a pas exactement une entrée, une sortie et au moins un détecteur.
+    @throws UnknownModelError si un nœud cite un modèle absent du registre.
+    """
     if not isinstance(graph, dict):
         raise GraphError("Le graphe doit être un objet JSON.")
     if graph.get("version") != SCHEMA_VERSION:

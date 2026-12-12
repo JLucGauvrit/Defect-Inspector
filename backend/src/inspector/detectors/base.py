@@ -72,6 +72,7 @@ class CategoryDetector:
     default_threshold: float = 0.5
 
     def __init__(self) -> None:
+        """!Crée un détecteur vide : rien n'est importé ni chargé avant `load()`."""
         ## Périphérique choisi par load() ("cuda" ou "cpu"), None avant load().
         self.device: str | None = None
         ## État chargé par catégorie (modèle, prétraitement, ...), rempli par _load_category.
@@ -86,6 +87,7 @@ class CategoryDetector:
 
     def _load_category(self, category: str, path) -> Any:
         """!Charge les poids d'une catégorie.
+        @param category catégorie MVTec.
         @param path dossier des poids, ou None pour un modèle sans poids.
         @return état passé à `_infer` (modèle, transformations, ...).
         """
@@ -142,6 +144,12 @@ class CategoryDetector:
         self._ensure(category)
 
     def _ensure(self, category: str) -> Any:
+        """!Renvoie l'état chargé d'une catégorie, en chargeant ses poids au premier appel.
+        @param category catégorie MVTec.
+        @return état produit par `_load_category`.
+        @throws SplitMissingError si la catégorie n'a pas de découpage.
+        @throws WeightsMissingError si les poids manquent (sauf modèle de `weights.WEIGHTS_OPTIONAL`).
+        """
         if category in self._models:
             return self._models[category]
         splits.load_split(category)  # catégorie inconnue : message clair

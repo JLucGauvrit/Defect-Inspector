@@ -2,7 +2,9 @@
 
 Le dépôt de modèles (`INSPECTOR_WEIGHTS_REPO`, public) reproduit l'arborescence locale :
 
-    <modèle>/<catégorie>/meta.json   (+ fichiers de poids propres au modèle)
+```
+<modèle>/<catégorie>/meta.json   (+ fichiers de poids propres au modèle)
+```
 
 - `push` (machine d'entraînement, `HF_TOKEN` en écriture) publie les dossiers complets ;
 - `pull` (service `weights-sync` de la prod, sans jeton) télécharge un dossier quand le local
@@ -38,6 +40,7 @@ DEFAULT_REPO = "Jihlrook/defect-inspector-weights"
 ## Dossier de téléchargement temporaire, sous INSPECTOR_WEIGHTS_DIR (même volume : renommage atomique).
 INCOMING = ".incoming"
 
+## Chemin d'un meta.json publié : `<modèle>/<catégorie>/meta.json` (dossiers cachés exclus).
 _META_PATH = re.compile(rf"^([^/.][^/]*)/([^/.][^/]*)/{re.escape(weights.META)}$")
 
 ## Fiche du dépôt, publiée par `push` si le dépôt n'en a pas.
@@ -80,12 +83,20 @@ def revision() -> str:
 # --- accès au Hub, isolés pour les tests ---
 
 def _list_files(repo: str, rev: str) -> list[str]:
+    """!@return la liste des fichiers du dépôt de modèles `repo` à la révision `rev`."""
     from huggingface_hub import HfApi
 
     return HfApi().list_repo_files(repo, repo_type="model", revision=rev)
 
 
 def _remote_meta(repo: str, rev: str, model: str, category: str) -> bytes:
+    """!Télécharge le meta.json publié d'un modèle et d'une catégorie.
+    @param repo dépôt Hugging Face.
+    @param rev révision (branche, tag ou commit).
+    @param model nom du modèle.
+    @param category catégorie MVTec.
+    @return contenu brut du fichier.
+    """
     from huggingface_hub import hf_hub_download
 
     return Path(hf_hub_download(repo, f"{model}/{category}/{weights.META}", repo_type="model",
@@ -93,6 +104,13 @@ def _remote_meta(repo: str, rev: str, model: str, category: str) -> bytes:
 
 
 def _download_folder(repo: str, rev: str, model: str, category: str, dest_root: Path) -> None:
+    """!Télécharge le dossier `<modèle>/<catégorie>` du dépôt sous `dest_root`.
+    @param repo dépôt Hugging Face.
+    @param rev révision (branche, tag ou commit).
+    @param model nom du modèle.
+    @param category catégorie MVTec.
+    @param dest_root dossier de destination (la structure `<modèle>/<catégorie>` y est recréée).
+    """
     from huggingface_hub import snapshot_download
 
     snapshot_download(repo, repo_type="model", revision=rev, local_dir=dest_root,
@@ -246,6 +264,8 @@ def warmup() -> list[str]:
 
 def push(model: str, categories: list[str], token: str | None = None) -> list[str]:
     """!Publie des dossiers de poids complets sur le dépôt (créé public s'il n'existe pas).
+    @param model nom du modèle.
+    @param categories catégories à publier ; toutes sont vérifiées avant le premier envoi.
     @param token jeton Hugging Face en écriture ; `HF_TOKEN` si None.
     @return chemins publiés dans le dépôt.
     @throws ValueError catégorie sans découpage (nom invalide).

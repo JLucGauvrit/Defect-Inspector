@@ -15,9 +15,11 @@ import gradio as gr
 from app.client import api, category_names, model_names
 from app.common import category_dropdown, ensure_rgb, overlay, user_error
 
+## Choix « pas de classifieur » dans la liste déroulante.
 NONE = "Aucun"
 ## Version du schéma de graphe attendue par l'API (`inspector.pipeline.graph`).
 SCHEMA_VERSION = 1
+## Modes de sortie acceptés par l'API : verdict seul, ou verdict et heatmap.
 OUTPUT_MODES = ("verdict", "verdict+heatmap")
 
 
@@ -55,11 +57,17 @@ def linear_graph(detector: str, threshold: float, classifier: str | None = None,
 
 
 def _export(detector, threshold, use_clf, classifier, output) -> dict:
+    """!Graphe correspondant aux valeurs du formulaire (classifieur ignoré si décoché ou « Aucun »).
+    @return graphe au schéma v1, voir `linear_graph`.
+    """
     return linear_graph(detector, threshold, classifier if use_clf and classifier != NONE else None,
                         output)
 
 
 def build(demo: gr.Blocks) -> None:
+    """!Construit l'onglet : étapes du pipeline et JSON à gauche, exécution sur une image à droite.
+    @param demo application, pour générer le JSON au chargement de la page.
+    """
     models = model_names()
     gr.Markdown(_editor_status())
     with gr.Row():
@@ -80,6 +88,7 @@ def build(demo: gr.Blocks) -> None:
             trace = gr.JSON(label="Étapes exécutées")
 
     def refresh(det, thr, clf_on, clf, out):
+        """Régénère le graphe affiché et le fichier JSON téléchargeable."""
         graph = _export(det, thr, clf_on, clf, out)
         path = Path(tempfile.mkdtemp()) / "pipeline.json"
         path.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -92,6 +101,7 @@ def build(demo: gr.Blocks) -> None:
     demo.load(refresh, cfg, [graph_json, download], api_visibility="private")
 
     def execute(img, cat, det, thr, clf_on, clf, out):
+        """Fait exécuter le graphe par l'API, puis affiche l'image, le verdict final et la trace des étapes."""
         img = ensure_rgb(img)
         if not det:
             raise gr.Error("Aucun modèle disponible (API injoignable ou registre vide).", print_exception=False)

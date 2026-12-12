@@ -74,11 +74,18 @@ def auroc(scores, labels) -> float | None:
 
 
 def _batches(paths: list, size: int):
+    """!Découpe `paths` en lots successifs d'au plus `size` éléments (générateur)."""
     for i in range(0, len(paths), size):
         yield paths[i:i + size]
 
 
 def _tensor(paths, size: int, device):
+    """!Charge et prétraite un lot d'images.
+    @param paths chemins des images.
+    @param size côté de l'image carrée en entrée du réseau.
+    @param device périphérique torch.
+    @return tenseur (N, 3, size, size) sur `device`.
+    """
     import torch
 
     x = np.stack([patchcore.preprocess(patchcore.load_image(p), size) for p in paths])
@@ -177,6 +184,7 @@ def _masks(items, size: int) -> np.ndarray | None:
 
 
 def _library_version() -> str | None:
+    """!@return la version installée d'anomalib (écrite dans meta.json), ou None."""
     try:
         return metadata.version("anomalib")
     except metadata.PackageNotFoundError:

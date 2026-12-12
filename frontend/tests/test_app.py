@@ -1,3 +1,4 @@
+"""Tests de l'assemblage de l'UI : aucun endpoint public, exemples rangés par catégorie."""
 from app.app import FOOTER_LINKS, build_demo
 
 

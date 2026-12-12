@@ -6,18 +6,22 @@ import gradio as gr
 from app.common import category_dropdown, ensure_rgb, overlay, user_error
 from app.client import ApiError, api, category_names, model_names
 
+## Nombre de cartes (une par modèle comparé), sur deux colonnes.
 N_CARDS = 4
 
 
 def _banner(text: str) -> str:
+    """!@return `text` en titre Markdown, pour la bannière d'avancement."""
     return f"### {text}"
 
 
 def _card_md(name: str, family: str, body: str = "") -> str:
+    """!@return l'en-tête Markdown d'une carte : nom du modèle en gras, famille en italique, puis `body`."""
     return f"**{name}**  \n*{family}*" + (f"  \n{body}" if body else "")
 
 
 def build() -> None:
+    """!Construit l'onglet : une image, puis une carte par modèle (les `N_CARDS` premiers du registre)."""
     all_names = model_names()
     names = all_names[:N_CARDS]
     if len(all_names) > N_CARDS:
@@ -39,6 +43,7 @@ def build() -> None:
                     verdicts.append(gr.Markdown(""))
 
     def compare(img, cat):
+        """Analyse l'image avec chaque modèle tour à tour ; chaque `yield` rafraîchit bannière et cartes."""
         img = ensure_rgb(img)
         if not names:
             raise gr.Error("Aucun modèle disponible (API injoignable ou registre vide).", print_exception=False)
@@ -55,6 +60,7 @@ def build() -> None:
             v[k] = "En attente..."
 
         def out(text):
+            """Valeurs de sortie : bannière, puis (en-tête, image, verdict) de chaque carte."""
             return [text, *[x for k in range(N_CARDS) for x in (h[k], im[k], v[k])]]
 
         yield out(_banner(f"Analyse en cours : 0/{total}"))

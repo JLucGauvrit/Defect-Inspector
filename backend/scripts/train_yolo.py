@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+## Dossier backend/ ; src/ est ajouté au chemin d'import s'il n'y est pas.
 BACKEND = Path(__file__).resolve().parents[1]
 if str(BACKEND / "src") not in sys.path:
     sys.path.insert(0, str(BACKEND / "src"))
@@ -227,6 +228,7 @@ def score_items(category: str, path: Path, items: list[splits.Item]) -> list[flo
 
 
 def _metric(metrics: dict, key: str) -> float | None:
+    """!@return la métrique `key` d'Ultralytics en float, ou None si elle est absente."""
     v = (metrics or {}).get(key)
     return None if v is None else float(v)
 

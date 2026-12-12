@@ -24,6 +24,8 @@ concurrency:
 
 jobs:
   build:
+    # Un lancement manuel peut viser n'importe quelle branche : seule main est publiée
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
