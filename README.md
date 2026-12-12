@@ -331,8 +331,8 @@ sont dérivés de MVTec AD (CC BY-NC-SA 4.0, non commercial) ; ceux de YOLO sont
 
 | Workflow | Déclencheur | Action |
 |---|---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | push sur `dev`, pull request vers `dev` ou `main`, manuel | tests et lint ruff back et front (ubuntu-latest, détecteurs factices), génération Doxygen en échec sur tout avertissement, build de l'image `ui` |
-| [`deploy.yml`](.github/workflows/deploy.yml) | push sur `main` (sauf doc seule), manuel | `ci.yml`, puis `make prod-up` sur le runner auto-hébergé, attente de la santé des conteneurs, `gpu-check` |
+| [`ci.yml`](.github/workflows/ci.yml) | push sur `dev`, pull request vers `dev` ou `main`, manuel | tests et lint ruff back et front (ubuntu-latest, détecteurs factices), génération Doxygen en échec sur tout avertissement (sans bloquer le déploiement), build de l'image `ui` |
+| [`deploy.yml`](.github/workflows/deploy.yml) | push sur `main` (sauf doc seule), manuel | `ci.yml` (la doc n'y bloque pas), puis `make prod-up` sur le runner auto-hébergé, attente de la santé des conteneurs, `gpu-check` |
 | [`docs.yml`](.github/workflows/docs.yml) | push sur `main` touchant le code ou la doc, manuel | génération Doxygen et publication sur GitHub Pages |
 
 Prérequis sur l'hôte du runner : Docker + Compose v2, `make`, NVIDIA Container Toolkit, et un utilisateur
