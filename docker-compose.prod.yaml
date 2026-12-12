@@ -15,18 +15,18 @@ x-hardening: &hardening
       max-size: "10m"
       max-file: "3"
 
-x-api-build: &api-build
-  build:
-    context: backend
-    target: prod
-  image: defect-inspector-api:prod
-
 services:
   # Avant l'api, à chaque `up` : télécharge depuis le Hugging Face Hub les poids absents ou modifiés
   # (INSPECTOR_WEIGHTS_REPO, public), puis charge chaque détecteur une fois, ce qui met dans hf-cache les
   # modèles pré-entraînés (backbones, modèle Mistral). Hub injoignable : poids locaux conservés, sortie 0.
+  # Réutilise l'image construite par `api`, sans `build` à lui : avec un `build` sur les deux services,
+  # l'image CUDA (plusieurs Go) était exportée puis décompressée deux fois en parallèle à chaque
+  # déploiement, assez pour saturer la mémoire de la VM. `pull_policy: never` : l'image est locale,
+  # Compose ne doit pas la chercher sur Docker Hub. Vérifié par tests/compose/check_prod.sh (CI).
   weights-sync:
-    <<: [*hardening, *api-build]
+    <<: *hardening
+    image: defect-inspector-api:prod
+    pull_policy: never
     restart: "no"
     container_name: defect-inspector-weights-sync
     command: ["python", "-m", "inspector.hub", "sync"]
@@ -49,7 +49,12 @@ services:
       disable: true
 
   api:
-    <<: [*hardening, *api-build]
+    <<: *hardening
+    # Seul service qui construit l'image api (weights-sync la réutilise).
+    build:
+      context: backend
+      target: prod
+    image: defect-inspector-api:prod
     container_name: defect-inspector-api
     environment:
       INSPECTOR_FAKE: "0"
