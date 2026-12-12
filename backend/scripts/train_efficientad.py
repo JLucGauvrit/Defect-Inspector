@@ -6,7 +6,7 @@ val pour les quantiles, la normalisation du score et le seuil), toutes vérifié
 `splits.assert_no_holdout`. Rien n'est écrit dans le dossier courant.
 
 Étapes, comme `anomalib.models.EfficientAd` :
-1. professeur pré-entraîné (téléchargé une fois sous `TORCH_HOME/anomalib/pre_trained`) ;
+1. professeur pré-entraîné (téléchargé une fois sous `TORCH_HOME/anomalib/pre_trained/efficientad`) ;
 2. moyenne et écart-type des canaux du professeur sur train/good ;
 3. `train_steps()` étapes avec un lot de 1 image saine et 1 image de pénalité ImageNette
    (téléchargée une fois sous `<INSPECTOR_DATA_DIR>/imagenette`), Adam, taux d'apprentissage
@@ -14,11 +14,15 @@ val pour les quantiles, la normalisation du score et le seuil), toutes vérifié
 4. quantiles 90 % et 99,5 % des cartes sur les images saines de val ;
 5. scores bruts de val : bornes de normalisation vers [0, 1], seuil F1 maximal ;
 6. `efficientad.pt` puis `meta.json` en dernier.
+
+Les téléchargements sont extraits dans un dossier `.part` renommé seulement une fois complet
+(`fetch_dir`) : une extraction interrompue est refaite depuis zéro, jamais réutilisée.
 """
 from __future__ import annotations
 
 import os
 import random
+import shutil
 import sys
 import tempfile
 from importlib import metadata
@@ -57,6 +61,8 @@ NUM_WORKERS = 2
 LOG_EVERY = 500
 ## Extensions des images ImageNette.
 PENALTY_SUFFIXES = (".jpeg", ".jpg", ".png")
+## Nombre minimal d'images d'un ImageNette complet (imagenette2 : 9 469 en train + 3 925 en val).
+IMAGENETTE_MIN_IMAGES = 13_000
 
 
 def train_steps() -> int:
@@ -118,41 +124,90 @@ def datasets(category: str) -> tuple[list[Path], list[splits.Item]]:
     return train, val
 
 
-def penalty_images(root: Path) -> list[Path]:
-    """!Images ImageNette, téléchargées et extraites sous `root` si absentes (environ 1,5 Go).
-    @return chemins triés.
-    @throws RuntimeError aucune image après téléchargement.
+def _download(dest: Path, archive: str) -> None:
+    """!Télécharge une archive d'anomalib et l'extrait dans `dest` (archive supprimée après extraction).
+    @param dest dossier d'extraction (créé).
+    @param archive "imagenette" (jeu de pénalité) ou "teacher" (poids pré-entraînés du professeur).
     """
-    def found() -> list[Path]:
-        return sorted(p for p in root.rglob("*") if p.suffix.lower() in PENALTY_SUFFIXES) if root.is_dir() else []
+    from anomalib.data.utils import download_and_extract
+    from anomalib.models.image.efficient_ad import lightning_model as lm
 
-    paths = found()
-    if not paths:
-        from anomalib.data.utils import download_and_extract
-        from anomalib.models.image.efficient_ad.lightning_model import IMAGENETTE_DOWNLOAD_INFO
+    info = {"imagenette": lm.IMAGENETTE_DOWNLOAD_INFO, "teacher": lm.WEIGHTS_DOWNLOAD_INFO}[archive]
+    download_and_extract(dest, info)
 
-        print(f"   ImageNette absent : téléchargement sous {root}", flush=True)
-        download_and_extract(root, IMAGENETTE_DOWNLOAD_INFO)
-        paths = found()
-    if not paths:
-        raise RuntimeError(f"aucune image de pénalité sous {root}")
-    return paths
+
+def fetch_dir(target: Path, archive: str, problem) -> Path:
+    """!Dossier extrait d'une archive, complet ou retéléchargé depuis zéro.
+
+    L'extraction se fait dans `<target>.part`, renommé en `target` seulement s'il est complet : un
+    téléchargement interrompu ne laisse jamais un `target` partiel. Un `target` incomplet (ancienne
+    extraction interrompue, copie manuelle partielle) est supprimé puis retéléchargé.
+    @param target dossier final.
+    @param archive nom passé à `_download`.
+    @param problem fonction (dossier) -> None si complet, sinon description du manque.
+    @return `target`, complet.
+    @throws RuntimeError archive téléchargée mais incomplète.
+    """
+    if target.is_dir():
+        issue = problem(target)
+        if issue is None:
+            return target
+        print(f"   {target} incomplet ({issue}) : nouveau téléchargement", flush=True)
+        shutil.rmtree(target)
+    part = target.with_name(target.name + ".part")
+    if part.exists():
+        shutil.rmtree(part)
+    print(f"   téléchargement de {archive} sous {target}", flush=True)
+    _download(part, archive)
+    issue = problem(part)
+    if issue is not None:
+        shutil.rmtree(part, ignore_errors=True)
+        raise RuntimeError(f"{archive} : archive incomplète après téléchargement ({issue})")
+    os.replace(part, target)
+    return target
+
+
+def find_images(root: Path) -> list[Path]:
+    """!Images (extensions `PENALTY_SUFFIXES`) sous `root`, récursivement, triées."""
+    return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in PENALTY_SUFFIXES)
+
+
+def penalty_images(root: Path) -> list[Path]:
+    """!Images ImageNette sous `root`, téléchargées (environ 1,5 Go) si absentes ou incomplètes.
+    @return chemins triés, au moins `IMAGENETTE_MIN_IMAGES`.
+    @throws RuntimeError archive téléchargée mais incomplète.
+    """
+    def problem(d: Path) -> str | None:
+        n = len(find_images(d))
+        return None if n >= IMAGENETTE_MIN_IMAGES else f"{n} images, au moins {IMAGENETTE_MIN_IMAGES} attendues"
+
+    return find_images(fetch_dir(root, "imagenette", problem))
+
+
+def teacher_path(model_size: str = ead.MODEL_SIZE) -> Path:
+    """!Fichier des poids pré-entraînés du professeur, téléchargé une fois sous `pretrained_dir()`.
+    @param model_size "small" ou "medium".
+    @return chemin du fichier `.pth` (non vide).
+    @throws RuntimeError archive téléchargée mais sans ce fichier.
+    """
+    rel = Path("efficientad_pretrained_weights") / f"pretrained_teacher_{model_size}.pth"
+
+    def problem(d: Path) -> str | None:
+        f = d / rel
+        return None if f.is_file() and f.stat().st_size > 0 else f"{rel} absent ou vide"
+
+    return fetch_dir(pretrained_dir() / "efficientad", "teacher", problem) / rel
 
 
 def load_teacher(model, model_size: str = ead.MODEL_SIZE) -> Path:
-    """!Charge les poids pré-entraînés du professeur, téléchargés une fois sous `pretrained_dir()`.
+    """!Charge les poids pré-entraînés du professeur (`teacher_path`).
     @param model `EfficientAdModel`.
     @param model_size "small" ou "medium".
     @return chemin du fichier chargé.
     """
     import torch
-    from anomalib.data.utils import download_and_extract
-    from anomalib.models.image.efficient_ad.lightning_model import WEIGHTS_DOWNLOAD_INFO
 
-    root = pretrained_dir()
-    if not (root / "efficientad_pretrained_weights").is_dir():
-        download_and_extract(root, WEIGHTS_DOWNLOAD_INFO)
-    path = root / "efficientad_pretrained_weights" / f"pretrained_teacher_{model_size}.pth"
+    path = teacher_path(model_size)
     model.teacher.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     return path
 
@@ -335,7 +390,7 @@ def train(category: str, batch_size: int) -> Path:
     scores = [ead.normalize_score(r, norm) for r in raw_scores]
     threshold, f1 = calibration.best_f1_threshold(scores, labels)
     masks = np.stack([load_mask(it, size) for it in val])
-    metrics = {"f1": f1, "auroc": auroc(scores, labels), "auroc_pixel": auroc(np.stack(maps), masks)}
+    metrics = {"f1": f1, "auroc_image": auroc(scores, labels), "auroc_pixel": auroc(np.stack(maps), masks)}
 
     ckpt = {"state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()}, "norm": norm,
             "image_size": size, "model_size": ead.MODEL_SIZE, "teacher_out_channels": ead.TEACHER_OUT_CHANNELS}
@@ -355,6 +410,6 @@ def train(category: str, batch_size: int) -> Path:
                        extra={"train_steps": steps, "train_batch_size": TRAIN_BATCH_SIZE, "image_size": size,
                               "model_size": ead.MODEL_SIZE, "penalty_dataset": "imagenette2",
                               "train_images": len(train_paths), "val_images": len(val)})
-    print(f"   val : F1 {f1:.3f}, AUROC {metrics['auroc']}, AUROC pixel {metrics['auroc_pixel']}, "
+    print(f"   val : F1 {f1:.3f}, AUROC image {metrics['auroc_image']}, AUROC pixel {metrics['auroc_pixel']}, "
           f"seuil {threshold:.3f}", flush=True)
     return out

@@ -103,6 +103,116 @@ def test_paths_outside_cwd(mini_data, monkeypatch, tmp_path):
     assert t.pretrained_dir() == tmp_path / "torch" / "anomalib" / "pre_trained"
 
 
+def _fake_download(calls, n_images=3, fail_at=None, teacher_files=("small",)):
+    """Remplace `_download` : écrit des fichiers factices, peut s'interrompre (aucun réseau)."""
+    def download(dest, archive):
+        calls.append((dest, archive))
+        if archive == "teacher":
+            for size in teacher_files:
+                p = dest / "efficientad_pretrained_weights" / f"pretrained_teacher_{size}.pth"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"w")
+            return
+        for i in range(n_images):
+            if i == fail_at:
+                raise OSError("connexion coupée")
+            p = dest / "imagenette2" / "train" / "n01" / f"{i}.JPEG"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"x")
+    return download
+
+
+def _no_download(dest, archive):
+    raise AssertionError(f"téléchargement inattendu de {archive}")
+
+
+def test_imagenette_interrupted_download_is_not_reused(mini_data, monkeypatch):
+    t = _trainer(monkeypatch)
+    monkeypatch.setattr(t, "IMAGENETTE_MIN_IMAGES", 3)
+    root = t.imagenette_dir()
+    part = root.with_name("imagenette.part")
+    calls = []
+    monkeypatch.setattr(t, "_download", _fake_download(calls, fail_at=1))
+    with pytest.raises(OSError):
+        t.penalty_images(root)
+    assert not root.exists() and part.is_dir()  # extraction partielle restée dans .part
+    monkeypatch.setattr(t, "_download", _fake_download(calls))
+    paths = t.penalty_images(root)
+    assert len(paths) == 3 and all(root in p.parents for p in paths) and not part.exists()
+    assert calls == [(part, "imagenette"), (part, "imagenette")]
+    monkeypatch.setattr(t, "_download", _no_download)  # complet : relu sans téléchargement
+    assert t.penalty_images(root) == paths
+
+
+def test_imagenette_partial_dir_is_downloaded_again(mini_data, monkeypatch):
+    t = _trainer(monkeypatch)
+    monkeypatch.setattr(t, "IMAGENETTE_MIN_IMAGES", 3)
+    root = t.imagenette_dir()
+    old = root / "imagenette2" / "train" / "n09" / "old.JPEG"  # ancienne extraction interrompue
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x")
+    calls = []
+    monkeypatch.setattr(t, "_download", _fake_download(calls))
+    paths = t.penalty_images(root)
+    assert len(paths) == 3 and not old.exists() and len(calls) == 1
+
+
+def test_incomplete_archive_is_rejected(mini_data, monkeypatch):
+    t = _trainer(monkeypatch)
+    monkeypatch.setattr(t, "IMAGENETTE_MIN_IMAGES", 3)
+    root = t.imagenette_dir()
+    monkeypatch.setattr(t, "_download", _fake_download([], n_images=2))
+    with pytest.raises(RuntimeError, match="2 images"):
+        t.penalty_images(root)
+    assert not root.exists() and not root.with_name("imagenette.part").exists()
+
+
+def test_teacher_weights_partial_extraction(monkeypatch, tmp_path):
+    t = _trainer(monkeypatch)
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path / "torch"))
+    target = t.pretrained_dir() / "efficientad"
+    (target / "efficientad_pretrained_weights").mkdir(parents=True)  # dossier sans .pth : interrompu
+    calls = []
+    monkeypatch.setattr(t, "_download", _fake_download(calls))
+    path = t.teacher_path("small")
+    assert path == target / "efficientad_pretrained_weights" / "pretrained_teacher_small.pth"
+    assert path.read_bytes() == b"w" and len(calls) == 1
+    assert not target.with_name("efficientad.part").exists()
+    monkeypatch.setattr(t, "_download", _no_download)
+    assert t.teacher_path("small") == path  # complet : relu sans téléchargement
+    monkeypatch.setattr(t, "_download", _fake_download(calls))  # l'archive ne contient pas medium
+    with pytest.raises(RuntimeError, match="pretrained_teacher_medium"):
+        t.teacher_path("medium")
+
+
+def test_retrain_removes_old_meta_first(mini_data, monkeypatch):
+    pytest.importorskip("torch")
+    t = _trainer(monkeypatch)
+    weights.write_meta("efficientad", "widget", library="anomalib", library_version="2.9.0", threshold=0.5,
+                       val_metrics={})
+
+    class Stop(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise Stop
+
+    monkeypatch.setattr(ead, "build_model", stop)  # arrêt juste après le début de l'entraînement
+    with pytest.raises(Stop):
+        t.train("widget", batch_size=1)
+    assert not weights.has_weights("efficientad", "widget")
+
+
+def test_missing_checkpoint_is_weights_missing(mini_data, monkeypatch):
+    weights.write_meta("efficientad", "widget", library="anomalib", library_version="2.9.0", threshold=0.5,
+                       val_metrics={})
+    det = ead.EfficientAdDetector()
+    monkeypatch.setattr(det, "_setup", lambda: None)
+    det.load()
+    with pytest.raises(weights.WeightsMissingError, match="efficientad/widget"):
+        det.predict(np.zeros((8, 8, 3), np.uint8), "widget")
+
+
 def test_datasets_exclude_holdout(mini_data, monkeypatch):
     t = _trainer(monkeypatch)
     train, val = t.datasets("widget")
@@ -135,6 +245,7 @@ def test_train_and_predict(mini_data, monkeypatch, tmp_path, capsys, request):
 
     monkeypatch.setattr(adu, "download_and_extract", no_download)
     monkeypatch.setattr(t, "load_teacher", lambda model, *a, **k: None)
+    monkeypatch.setattr(t, "IMAGENETTE_MIN_IMAGES", 2)
     monkeypatch.setattr(t, "NUM_WORKERS", 0)
     monkeypatch.setattr(ead, "TEACHER_OUT_CHANNELS", 16)  # modèle allégé pour le CPU, relu depuis le fichier
     torch = pytest.importorskip("torch")
@@ -161,7 +272,7 @@ def test_train_and_predict(mini_data, monkeypatch, tmp_path, capsys, request):
     meta = weights.read_meta("efficientad", "widget")
     assert meta["library"] == "anomalib" and meta["library_version"]
     assert meta["train_steps"] == 1 and meta["train_batch_size"] == 1
-    assert 0.0 <= meta["threshold"] <= 1.0 and set(meta["val_metrics"]) == {"f1", "auroc", "auroc_pixel"}
+    assert 0.0 <= meta["threshold"] <= 1.0 and set(meta["val_metrics"]) == {"f1", "auroc_image", "auroc_pixel"}
 
     det = ead.EfficientAdDetector()
     det.load()

@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from inspector import weights
 from inspector.detectors.base import CategoryDetector
 
 ## Fichier des poids d'une catégorie, sous `weights.model_dir("efficientad", cat)`.
@@ -123,8 +124,10 @@ class EfficientAdDetector(CategoryDetector):
         """!Relit `efficientad.pt` (aucun téléchargement : le professeur est dans le fichier).
         @param path dossier des poids de la catégorie.
         @return état : modèle en mode eval, statistiques de normalisation, taille d'entrée.
-        @throws FileNotFoundError fichier de poids absent.
+        @throws WeightsMissingError `efficientad.pt` absent alors que meta.json est présent.
         """
+        if not (path / CHECKPOINT).is_file():
+            raise weights.WeightsMissingError(self.name, category)
         import torch
 
         ckpt = torch.load(path / CHECKPOINT, map_location="cpu", weights_only=True)
