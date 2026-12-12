@@ -1,19 +1,17 @@
 """Onglet Pipeline : graphe configurable, exporté en JSON (schéma v1) et exécuté par l'API.
 
-L'éditeur de nœuds `gradio_workflowbuilder` n'est pas utilisé : voir `_editor_status`.
-La version de secours est une liste d'étapes configurables.
+La version de l'onglet est une liste d'étapes configurables (pas d'éditeur de nœuds graphique).
 """
 from __future__ import annotations
 
 import json
 import tempfile
-from importlib import metadata
 from pathlib import Path
 
 import gradio as gr
 
 from app.client import api, category_names, model_names
-from app.common import category_dropdown, ensure_rgb, overlay, user_error
+from app.common import category_dropdown, ensure_rgb, example_gallery, overlay, user_error
 
 ## Choix « pas de classifieur » dans la liste déroulante.
 NONE = "Aucun"
@@ -21,25 +19,6 @@ NONE = "Aucun"
 SCHEMA_VERSION = 1
 ## Modes de sortie acceptés par l'API : verdict seul, ou verdict et heatmap.
 OUTPUT_MODES = ("verdict", "verdict+heatmap")
-
-
-def _editor_status() -> str:
-    """Explique pourquoi l'éditeur de nœuds n'est pas utilisé, selon l'environnement réel."""
-    try:
-        gr_ver = metadata.version("gradio")
-    except metadata.PackageNotFoundError:
-        gr_ver = "?"
-    try:
-        wb = metadata.version("gradio_workflowbuilder")
-    except metadata.PackageNotFoundError:
-        wb = None
-    reasons = []
-    if wb is None:
-        reasons.append("`gradio_workflowbuilder` n'est pas installé")
-    elif int(gr_ver.split(".")[0]) >= 6:
-        reasons.append(f"`gradio_workflowbuilder` {wb} exige gradio<6 (installé : {gr_ver})")
-    reasons.append("sa palette de nœuds est orientée agents LLM (aucun nœud détecteur)")
-    return "Éditeur de nœuds non utilisé : " + ", ".join(reasons) + ". Version de secours ci-dessous."
 
 
 def linear_graph(detector: str, threshold: float, classifier: str | None = None,
@@ -66,10 +45,12 @@ def _export(detector, threshold, use_clf, classifier, output) -> dict:
 
 def build(demo: gr.Blocks) -> None:
     """!Construit l'onglet : étapes du pipeline et JSON à gauche, exécution sur une image à droite.
+
+    La galerie d'exemples règle l'image et la catégorie ; le JSON du graphe est dans un accordéon fermé.
     @param demo application, pour générer le JSON au chargement de la page.
     """
     models = model_names()
-    gr.Markdown(_editor_status())
+    categories = category_names()
     with gr.Row():
         with gr.Column():
             detector = gr.Dropdown(models, value=models[0] if models else None, label="1. Détecteur")
@@ -77,11 +58,13 @@ def build(demo: gr.Blocks) -> None:
             use_clf = gr.Checkbox(label="3. Classifieur si KO (seconde étape de confirmation)")
             classifier = gr.Dropdown([NONE] + models, value=NONE, label="Modèle du classifieur")
             output = gr.Radio(list(OUTPUT_MODES), value="verdict", label="4. Sortie")
-            graph_json = gr.JSON(label="Graphe (JSON)")
+            with gr.Accordion("Voir le JSON", open=False):
+                graph_json = gr.JSON(label="Graphe (JSON)")
             download = gr.DownloadButton("Télécharger le JSON", value=None)
         with gr.Column():
+            category = category_dropdown(categories)
             image = gr.Image(label="Image de test", type="numpy", sources=["upload", "clipboard"])
-            category = category_dropdown(category_names())
+            example_gallery(categories, image, category)
             run = gr.Button("Exécuter le pipeline", variant="primary")
             out_img = gr.Image(label="Résultat", interactive=False)
             verdict = gr.Label(label="Verdict final", num_top_classes=2)
