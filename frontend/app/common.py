@@ -118,3 +118,82 @@ def mask_image(image: np.ndarray, res: Result, threshold: float) -> np.ndarray |
 def clamp01(x: float) -> float:
     """!@return `x` borné à [0, 1], en float Python."""
     return float(min(1.0, max(0.0, x)))
+
+
+## Noms d'affichage des modèles, par identifiant de l'API.
+DISPLAY_NAMES: dict[str, str] = {
+    "patchcore": "PatchCore",
+    "efficientad": "EfficientAD",
+    "yolo11n": "YOLO11n",
+    "clipstral": "Clipstral",
+}
+
+
+def display_name(name: str | None) -> str:
+    """!Nom d'affichage d'un modèle, par exemple « PatchCore » pour `patchcore`.
+    @param name identifiant du modèle ; None ou chaîne vide donnent une chaîne vide.
+    @return le nom d'affichage, ou `name` tel quel s'il n'est pas connu.
+    """
+    if not name:
+        return ""
+    return DISPLAY_NAMES.get(name, name)
+
+
+def example_rows(categories: list[str] | None = None) -> list[list[str]]:
+    """!Exemples Gradio : [chemin, catégorie] pour chaque image de `app/examples/<cat>/`.
+
+    Le nom du sous-dossier donne la catégorie ; une image hors d'un dossier de catégorie est ignorée.
+    @param categories catégories proposées par la liste déroulante ; toutes celles de MVTec AD si None.
+    @return une ligne par image, triées par chemin.
+    """
+    allowed = MVTEC_CATEGORIES if categories is None else categories
+    files = sorted(p for p in EXAMPLES_DIR.glob("*/*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
+    return [[str(p), p.parent.name] for p in files if p.parent.name in allowed]
+
+
+def load_example(rows: list[list[str]], evt: gr.SelectData) -> tuple[np.ndarray, str]:
+    """!Charge l'exemple cliqué dans la galerie : image RGB et catégorie de sa ligne.
+    @param rows lignes `[chemin, catégorie]` affichées dans la galerie (voir example_rows).
+    @param evt événement de sélection Gradio ; `evt.index` désigne la ligne cliquée.
+    @return (image HxWx3 uint8, catégorie de la ligne).
+    @throws gr.Error si le fichier d'exemple est absent ou illisible.
+    """
+    path, cat = rows[evt.index]
+    try:
+        with Image.open(path) as im:
+            arr = np.array(im.convert("RGB"), dtype=np.uint8)
+    except OSError as exc:
+        raise user_error(f"Chargement de l'exemple {Path(path).name}", exc) from exc
+    return arr, cat
+
+
+def example_gallery(categories: list[str], image: gr.Image, category: gr.Dropdown,
+                    label: str = "Exemples (MVTec AD, holdout)") -> gr.Gallery | None:
+    """!Galerie de vignettes d'exemples : un clic remplit l'image et la catégorie.
+
+    À appeler dans un `gr.Blocks` : la galerie est créée à l'endroit de l'appel.
+    @param categories catégories proposées par la liste déroulante (les exemples des autres sont exclus).
+    @param image composant image à remplir au clic.
+    @param category liste déroulante à régler sur la catégorie de l'exemple cliqué.
+    @param label titre de la galerie.
+    @return la galerie créée, ou None s'il n'y a aucun exemple (rien n'est alors créé).
+    """
+    rows = example_rows(categories)
+    if not rows:
+        return None
+    gallery = gr.Gallery(
+        value=[(path, f"{cat} · {Path(path).stem}") for path, cat in rows],
+        label=label,
+        show_label=True,
+        columns=6,
+        height=180,
+        allow_preview=False,
+        interactive=False,
+    )
+
+    def _pick(evt: gr.SelectData) -> tuple[np.ndarray, str]:
+        """Remplit l'image et la catégorie avec la vignette cliquée."""
+        return load_example(rows, evt)
+
+    gallery.select(_pick, None, [image, category], api_visibility="private")
+    return gallery

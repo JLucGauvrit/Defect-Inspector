@@ -27,9 +27,9 @@ def build_demo() -> gr.Blocks:
             f"[GitHub]({GITHUB_URL}) · [Hugging Face Hub]({HF_URL})"
         )
         with gr.Tab("Inspection"):
-            inspection.build()
+            image = inspection.build()
         with gr.Tab("Comparaison"):
-            comparison.build()
+            comparison.build(image)
         with gr.Tab("Benchmark"):
             benchmark.build(demo)
         with gr.Tab("Pipeline"):

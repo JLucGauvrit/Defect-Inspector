@@ -13,6 +13,7 @@ def test_no_public_api():
 
 def test_example_rows(tmp_path, monkeypatch):
     """Un sous-dossier par catégorie : l'exemple règle aussi la catégorie."""
+    from app import common
     from app.tabs import inspection
 
     (tmp_path / "screw").mkdir()
@@ -21,5 +22,6 @@ def test_example_rows(tmp_path, monkeypatch):
     (tmp_path / "loose.png").write_bytes(b"")                 # hors dossier de catégorie
     (tmp_path / "other").mkdir()
     (tmp_path / "other" / "x.png").write_bytes(b"")           # dossier inconnu
-    monkeypatch.setattr(inspection, "EXAMPLES_DIR", tmp_path)
-    assert inspection.example_rows() == [[str(tmp_path / "screw" / "good_000.png"), "screw"]]
+    monkeypatch.setattr(common, "EXAMPLES_DIR", tmp_path)
+    assert inspection.example_rows is common.example_rows
+    assert common.example_rows() == [[str(tmp_path / "screw" / "good_000.png"), "screw"]]

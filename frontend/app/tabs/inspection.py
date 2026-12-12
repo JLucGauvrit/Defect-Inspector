@@ -5,8 +5,8 @@ from pathlib import Path
 
 import gradio as gr
 
-from app.common import (EXAMPLES_DIR, MVTEC_CATEGORIES, category_dropdown, clamp01, draw_boxes,
-                        ensure_rgb, mask_image, overlay, user_error)
+from app.common import (category_dropdown, clamp01, draw_boxes, ensure_rgb, example_rows, mask_image,
+                        overlay, user_error)
 from app.client import Result, api, category_names, model_names
 
 ## Vues proposées pour le résultat : image (avec boîtes), heatmap superposée, masque au seuil.
@@ -68,19 +68,10 @@ def _details(res: Result | None, threshold: float, image) -> dict:
     }
 
 
-def example_rows(categories: list[str] | None = None) -> list[list[str]]:
-    """!Exemples Gradio : [chemin, catégorie] pour chaque image de `app/examples/<cat>/`.
-
-    Le nom du sous-dossier donne la catégorie ; une image hors d'un dossier de catégorie est ignorée.
-    @param categories catégories proposées par la liste déroulante ; toutes celles de MVTec AD si None.
+def build() -> gr.Image:
+    """!Construit l'onglet : image, catégorie, modèle et seuil à gauche, résultat et verdict à droite.
+    @return le composant image d'entrée, pour que d'autres onglets puissent le réutiliser.
     """
-    allowed = MVTEC_CATEGORIES if categories is None else categories
-    files = sorted(p for p in EXAMPLES_DIR.glob("*/*") if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
-    return [[str(p), p.parent.name] for p in files if p.parent.name in allowed]
-
-
-def build() -> None:
-    """!Construit l'onglet : image, catégorie, modèle et seuil à gauche, résultat et verdict à droite."""
     models = model_names()
     categories = category_names()
     with gr.Row():
@@ -144,3 +135,4 @@ def build() -> None:
         [image, out_img, verdict, score, latency, used, details, state, view],
         api_visibility="private",
     )
+    return image
