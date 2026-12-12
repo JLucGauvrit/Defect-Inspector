@@ -136,6 +136,18 @@ class CategoryDetector:
     def _release(self) -> None:
         """!Libère ce que `_setup` a gardé en plus de `_models` (rien par défaut)."""
 
+    def vram_needed(self, category: str) -> int:
+        """!VRAM libre qu'il faudrait au prochain `predict` sur cette catégorie pour charger sur GPU.
+
+        Consulté par `inspector.pipeline.resident.DetectorCache` avant chaque prédiction : si la VRAM libre
+        est plus petite, les autres détecteurs chargés sont déchargés d'abord. À redéfinir par un détecteur
+        qui, faute de VRAM, se replierait sur CPU sans lever d'erreur (Clipstral) ; les autres manquent
+        de mémoire en levant `torch.cuda.OutOfMemoryError`, ce que le cache rattrape déjà.
+        @param category catégorie MVTec de la prochaine prédiction.
+        @return octets requis, 0 si rien n'est à charger sur GPU (0 par défaut).
+        """
+        return 0
+
     # --- contrat Detector ---
 
     def load(self) -> None:

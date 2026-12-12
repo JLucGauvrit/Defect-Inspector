@@ -187,6 +187,68 @@ def test_replaced_or_removed_factory_is_unloaded(probes, monkeypatch):
     assert count("unload", "a") == 1 and count("unload", "b") == 1
 
 
+class Gpu:
+    """VRAM simulée : 8 unités, chaque sonde chargée en occupe 3 ; `big` en annonce 3 avant son premier predict."""
+
+    total, per_model = 8, 3
+
+    @classmethod
+    def free(cls):
+        """VRAM libre selon les sondes chargées (sans compter `big` tant qu'il n'a rien chargé)."""
+        return cls.total - cls.per_model * len(Probe.resident - {"big"})
+
+
+class Big(Probe):
+    """Comme Clipstral : charge son modèle au premier predict, et annonce la VRAM qu'il lui faudra."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.device = None
+
+    def vram_needed(self, category):
+        """3 unités tant que le modèle n'est pas chargé, 0 ensuite."""
+        return 0 if self.device else Gpu.per_model
+
+    def predict(self, image, category):
+        """Choisit GPU si la VRAM libre suffit, CPU sinon (repli silencieux, sans erreur)."""
+        if self.device is None:
+            self.device = "cuda" if Gpu.free() >= Gpu.per_model else "cpu"
+        return super().predict(image, category)
+
+
+def test_announced_vram_evicts_others_before_loading(probes, monkeypatch):
+    """VRAM annoncée insuffisante : les autres détecteurs sont déchargés (LRU) avant le chargement sur GPU."""
+    monkeypatch.setitem(registry._FACTORIES, "big", lambda: Big("big"))
+    monkeypatch.setattr(resident, "free_vram", Gpu.free)
+    cache = resident.DetectorCache(max_loaded=4)
+    cache.predict("a", IMG, "x")
+    cache.predict("b", IMG, "x")  # 6 unités sur 8 occupées : 2 libres
+    cache.predict("big", IMG, "x")
+    big = cache._loaded["big"][1]
+    assert big.device == "cuda"  # pas de repli CPU
+    assert cache.names() == ["b", "big"] and count("unload", "a") == 1 and count("unload", "b") == 0
+    cache.predict("big", IMG, "x")  # modèle déjà chargé : plus rien à libérer
+    assert cache.names() == ["b", "big"]
+
+
+def test_announced_vram_without_gpu_evicts_nothing(probes, monkeypatch):
+    """Sans GPU (VRAM libre inconnue), ou si la VRAM suffit, aucune éviction : le détecteur décide seul."""
+    monkeypatch.setitem(registry._FACTORIES, "big", lambda: Big("big"))
+    cache = resident.DetectorCache(max_loaded=4)
+    monkeypatch.setattr(resident, "free_vram", lambda: None)
+    cache.predict("a", IMG, "x")
+    cache.predict("big", IMG, "x")
+    monkeypatch.setattr(resident, "free_vram", lambda: 100)
+    cache.predict("b", IMG, "x")
+    assert cache.names() == ["a", "big", "b"] and count("unload") == 0
+
+
+def test_free_vram_without_torch(monkeypatch):
+    """free_vram n'importe pas torch : None s'il ne l'a jamais été."""
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    assert resident.free_vram() is None and "torch" not in sys.modules
+
+
 def test_unknown_model_is_keyerror(probes):
     """Modèle absent du registre : KeyError, rien de chargé."""
     cache = resident.DetectorCache(max_loaded=2)

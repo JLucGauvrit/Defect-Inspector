@@ -12,12 +12,18 @@ Politique d'éviction, volontairement simple :
   le LRU les déchargerait tous à chaque comparaison. En prod (RTX 2060 SUPER, 8 Go), les quatre
   tiennent ensemble en VRAM (Clipstral en float16 environ 2,5 Go, les autres moins de 1 Go).
   Mettre 1 ou 2 sur une machine sans GPU et avec peu de RAM.
+- VRAM annoncée : avant chaque prédiction, le cache consulte `vram_needed(category)` du détecteur
+  (s'il existe, voir `CategoryDetector.vram_needed`). Si la VRAM libre est plus petite, les autres
+  détecteurs sont déchargés, du moins récemment utilisé au plus récent, jusqu'à ce qu'elle suffise.
+  Sert à Clipstral, qui se replierait sinon sur CPU sans lever d'erreur.
 - Mémoire épuisée (`torch.cuda.OutOfMemoryError`, `MemoryError`) au chargement ou à la prédiction :
   tous les détecteurs sont déchargés, y compris celui demandé (ce qui oublie aussi ses autres
   catégories), puis un seul nouvel essai. S'il échoue encore, l'erreur remonte et rien ne reste chargé.
+  Le noyau qui tue le conteneur (dépassement de `mem_limit`) n'est pas une exception : il n'est pas
+  rattrapable ici.
 
 Une borne en octets demanderait d'estimer la taille de chaque modèle (VRAM et RAM, par catégorie) :
-le nouvel essai sur mémoire épuisée couvre ce cas sans estimation.
+la VRAM annoncée et le nouvel essai sur mémoire épuisée couvrent ces cas sans estimation.
 
 Sûreté vis-à-vis des threads : l'API sérialise déjà les inférences (`_gpu_lock` de
 `inspector.api.app`). Le cache prend en plus son propre verrou, tenu pendant toute la prédiction :
@@ -82,6 +88,16 @@ def is_out_of_memory(exc: BaseException) -> bool:
     return isinstance(exc, RuntimeError) and "out of memory" in str(exc).lower()
 
 
+def free_vram() -> int | None:
+    """!VRAM libre du GPU courant (`torch.cuda.mem_get_info`), sans importer torch.
+    @return octets libres, None sans torch importé ou sans GPU utilisable.
+    """
+    torch = sys.modules.get("torch")
+    if torch is None or not torch.cuda.is_available():
+        return None
+    return int(torch.cuda.mem_get_info()[0])
+
+
 class DetectorCache:
     """!Détecteurs chargés, du moins récemment utilisé au plus récent, bornés en nombre.
 
@@ -125,7 +141,7 @@ class DetectorCache:
         """
         with self._lock:
             try:
-                return self._acquire(name).predict(image, category)
+                return self._ready(name, category).predict(image, category)
             except Exception as exc:
                 if not is_out_of_memory(exc):
                     raise
@@ -133,7 +149,7 @@ class DetectorCache:
             log.warning("%s : mémoire épuisée, déchargement de %s puis nouvel essai", name, self.names())
             self.clear()
             try:
-                return self._acquire(name).predict(image, category)
+                return self._ready(name, category).predict(image, category)
             except Exception as exc:
                 if is_out_of_memory(exc):
                     log.error("%s : mémoire épuisée même seul en mémoire", name)
@@ -174,6 +190,29 @@ class DetectorCache:
         for name, (factory, _) in list(self._loaded.items()):
             if registry._FACTORIES.get(name) is not factory:
                 self.evict(name)
+
+    def _ready(self, name: str, category: str) -> Detector:
+        """!Détecteur chargé, avec assez de VRAM libre pour ce qu'il annonce (`vram_needed`).
+
+        Tant que la VRAM libre est plus petite que l'annonce, le moins récemment utilisé des autres
+        détecteurs est déchargé. S'il n'en reste plus, le détecteur décide seul (repli CPU de Clipstral).
+        @param name nom du modèle.
+        @param category catégorie MVTec de la prédiction à venir.
+        @return détecteur prêt à prédire.
+        @throws KeyError modèle absent du registre.
+        """
+        det = self._acquire(name)
+        needed = getattr(det, "vram_needed", None)
+        need = int(needed(category)) if callable(needed) else 0
+        while need > 0:
+            free = free_vram()
+            others = [n for n in self._loaded if n != name]
+            if free is None or free >= need or not others:
+                break
+            log.info("%s : %.2f Go de VRAM requis, %.2f Go libres, déchargement de %s",
+                     name, need / 1024**3, free / 1024**3, others[0])
+            self.evict(others[0])
+        return det
 
     def _acquire(self, name: str) -> Detector:
         """!Renvoie le détecteur chargé, en le créant et le chargeant au premier usage.

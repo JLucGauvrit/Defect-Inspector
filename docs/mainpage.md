@@ -20,7 +20,7 @@ Deux services Docker :
 | `backend/src/inspector/core/registry.py` | Registre des détecteurs et contrat `Detector` (`load`, `unload`, `predict`). |
 | `backend/src/inspector/core/fake.py` | Détecteurs factices reproductibles (`INSPECTOR_FAKE=1`). |
 | `backend/src/inspector/pipeline/graph.py` | Graphe de pipeline JSON (schéma v1) et son exécuteur. |
-| `backend/src/inspector/pipeline/resident.py` | Détecteurs gardés chargés entre les requêtes : LRU borné par `INSPECTOR_MAX_LOADED` (4 par défaut), tout déchargé puis nouvel essai sur mémoire épuisée. |
+| `backend/src/inspector/pipeline/resident.py` | Détecteurs gardés chargés entre les requêtes : LRU borné par `INSPECTOR_MAX_LOADED` (4 par défaut), autres détecteurs déchargés si la VRAM annoncée (`vram_needed`) manque, tout déchargé puis nouvel essai sur mémoire épuisée. |
 | `backend/src/inspector/bootstrap.py` | Enregistrement des détecteurs au démarrage de l'API. |
 | `backend/src/inspector/detectors/__init__.py` | Liste des détecteurs réels ; `register_available` n'enregistre que ceux qui ont des poids (Clipstral excepté). |
 | `backend/src/inspector/detectors/base.py` | `CategoryDetector` : poids chargés par catégorie au premier `predict`, latence de l'inférence seule, `unload` qui rend la mémoire (VRAM, cache CUDA, tas C via `malloc_trim` sous Linux). |
