@@ -1,4 +1,5 @@
-# Teste (tests.yml) puis déploie en prod sur le homelab à chaque push sur main.
+# Vérifie (ci.yml) puis déploie en prod sur le homelab à chaque push sur main
+# qui touche autre chose que la documentation (publiée par docs.yml).
 # Prérequis (une fois) :
 #   - un runner auto-hébergé Linux enregistré sur le dépôt, avec Docker (compose v2), make
 #     et le NVIDIA Container Toolkit ; l'utilisateur du runner doit pouvoir lancer docker ;
@@ -10,6 +11,13 @@ name: Déploiement
 on:
   push:
     branches: [main]
+    # Un push qui ne touche que ces fichiers ne reconstruit pas la prod.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".claude/**"
+      - "Doxyfile"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -21,12 +29,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    uses: ./.github/workflows/tests.yml
+  ci:
+    uses: ./.github/workflows/ci.yml
 
   deploy:
-    needs: test
+    needs: ci
     runs-on: [self-hosted, linux]
+    # Sans limite, un build bloqué occupe le runner 6 h. Le premier build CUDA + torch est le plus long.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
@@ -69,7 +79,8 @@ jobs:
           done
 
       - name: Vérifier le GPU
-        # Le conteneur api doit voir exactement une carte.
+        # Le conteneur api doit voir exactement une carte, et torch doit l'utiliser :
+        # nvidia-smi peut voir la carte alors que torch ne l'utilise pas (bibliothèques compat de l'image).
         run: |
           gpus=$(make -s gpu-check)
           echo "$gpus"
@@ -77,10 +88,6 @@ jobs:
             echo "::error::Le conteneur doit voir exactement une carte"
             exit 1
           fi
-
-      - name: Vérifier CUDA dans torch
-        # nvidia-smi peut voir la carte alors que torch ne l'utilise pas (bibliothèques compat de l'image).
-        run: |
           if ! docker exec defect-inspector-api python -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)"; then
             echo "::error::torch.cuda.is_available() est False dans defect-inspector-api"
             exit 1
