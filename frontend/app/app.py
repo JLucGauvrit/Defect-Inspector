@@ -47,18 +47,16 @@ def header_markdown(n_models: int, weights_repo: str) -> str:
     @param weights_repo dépôt Hugging Face des poids, lié depuis l'en-tête.
     @return le texte Markdown de l'en-tête.
     """
+    phrase = models_phrase(n_models)
+    intro = "Détection de défauts industriels sur le jeu de données MVTec AD"
+    intro += f" · {phrase}." if phrase else "."
     lines = [
         "# Defect Inspector",
-        "Détection de défauts industriels sur le jeu de données MVTec AD.",
-    ]
-    phrase = models_phrase(n_models)
-    if phrase:
-        lines[-1] += f" {phrase}."
-    lines.append("Choisis un exemple, clique Analyser.  ")
-    lines.append(
+        intro + "  ",
+        "Choisis un exemple, clique Analyser.  ",
         f"[GitHub]({GITHUB_URL}) · [Hugging Face, poids]"
-        f"(https://huggingface.co/{weights_repo})"
-    )
+        f"(https://huggingface.co/{weights_repo})",
+    ]
     return "\n".join(lines)
 
 

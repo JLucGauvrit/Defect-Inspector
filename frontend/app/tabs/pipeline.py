@@ -65,6 +65,9 @@ def build(demo: gr.Blocks) -> None:
             category = category_dropdown(categories)
             image = gr.Image(label="Image de test", type="numpy", sources=["upload", "clipboard"])
             example_gallery(categories, image, category)
+            # La galerie doit exister avant la liste : on déplace la liste après elle, pour l'ordre image, galerie, catégorie.
+            category.unrender()
+            category.render()
             run = gr.Button("Exécuter le pipeline", variant="primary")
             out_img = gr.Image(label="Résultat", interactive=False)
             verdict = gr.Label(label="Verdict final", num_top_classes=2)
