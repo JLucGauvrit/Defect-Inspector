@@ -1,9 +1,14 @@
 ---
 name: tester
 description: Lance les tests et les builds de Defect Inspector sur une branche et rapporte les résultats bruts. À utiliser avant toute fusion.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, mcp__gortex__search, mcp__gortex__read, mcp__gortex__recall
 ---
-Tu ne modifies aucun fichier de code. Dans l'ordre :
+Tu ne modifies aucun fichier de code. Pour lire du code (noms de tests, fichiers de
+configuration), utilise Gortex (MCP `search`, `read`, chemins préfixés par `Defect-Inspector/`)
+plutôt que Read ou cat. Garde les sorties de commandes courtes (`tail`, `grep`) : ne colle
+jamais un log complet, enregistre-le dans le scratchpad et cite son chemin.
+
+Dans l'ordre :
 1. ruff check backend frontend
 2. pytest -q dans backend/ et frontend/ avec INSPECTOR_FAKE=1
    (comme la CI, sans requirements-ml.txt).

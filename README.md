@@ -4,9 +4,9 @@
 
 **Détection de défauts industriels par vision : quatre familles d'approches comparées sur MVTec AD.**
 
-[![Tests](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/tests.yml/badge.svg?branch=dev)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/tests.yml)
+[![CI](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/ci.yml)
 [![Déploiement](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/deploy.yml)
-[![Documentation](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/docs.yml/badge.svg?branch=main)](https://jlucgauvrit.github.io/Defect-Inspector/)
+[![Documentation](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/docs.yml/badge.svg?branch=main)](https://docs-defect-inspector.gvrt.fr/namespaces.html)
 [![Licence : MIT](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
 
 [![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -22,7 +22,7 @@
 [Architecture](#architecture) ·
 [API](#api) ·
 [Déploiement](#déploiement) ·
-[Documentation](https://jlucgauvrit.github.io/Defect-Inspector/)
+[Documentation](https://docs-defect-inspector.gvrt.fr/namespaces.html)
 
 </div>
 
@@ -331,8 +331,8 @@ sont dérivés de MVTec AD (CC BY-NC-SA 4.0, non commercial) ; ceux de YOLO sont
 
 | Workflow | Déclencheur | Action |
 |---|---|---|
-| [`tests.yml`](.github/workflows/tests.yml) | push sur `dev`, pull request vers `dev` | tests back et front (ubuntu-latest, détecteurs factices) |
-| [`deploy.yml`](.github/workflows/deploy.yml) | push sur `main`, manuel | `tests.yml`, puis `make prod-up` sur le runner auto-hébergé, attente de la santé des conteneurs, `gpu-check` |
+| [`ci.yml`](.github/workflows/ci.yml) | push sur `dev`, pull request vers `dev` ou `main`, manuel | tests et lint ruff back et front (ubuntu-latest, détecteurs factices), génération Doxygen en échec sur tout avertissement, build de l'image `ui` |
+| [`deploy.yml`](.github/workflows/deploy.yml) | push sur `main` (sauf doc seule), manuel | `ci.yml`, puis `make prod-up` sur le runner auto-hébergé, attente de la santé des conteneurs, `gpu-check` |
 | [`docs.yml`](.github/workflows/docs.yml) | push sur `main` touchant le code ou la doc, manuel | génération Doxygen et publication sur GitHub Pages |
 
 Prérequis sur l'hôte du runner : Docker + Compose v2, `make`, NVIDIA Container Toolkit, et un utilisateur
@@ -342,17 +342,17 @@ seulement si elle diffère de 6g).
 ## Documentation
 
 La documentation de référence est générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`,
-et publiée sur **[jlucgauvrit.github.io/Defect-Inspector](https://jlucgauvrit.github.io/Defect-Inspector/)**.
+et publiée sur **[docs-defect-inspector.gvrt.fr](https://docs-defect-inspector.gvrt.fr/namespaces.html)**.
 
 ```bash
-doxygen Doxyfile   # puis ouvrir docs/html/index.html (Graphviz requis pour les diagrammes)
+bash docs/build.sh   # puis ouvrir docs/html/index.html (Doxygen, et Graphviz pour les diagrammes)
 ```
 
 ## Contribuer
 
 - Branches : `main` (production, déployée automatiquement), `dev` (intégration), branches de travail
   `feat/…`, `fix/…`, `ci/…` fusionnées dans `dev`.
-- Toute pull request vers `dev` doit passer les tests.
+- Toute pull request vers `dev` ou `main` doit passer la CI (`ci.yml`).
 - Tout nouvel élément public est documenté (docstring Doxygen). En cas de changement d'architecture,
   mettre à jour `docs/mainpage.md`.
 
