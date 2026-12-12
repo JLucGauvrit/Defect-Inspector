@@ -12,14 +12,14 @@ tout modèle enregistré peut donc servir de seconde étape de confirmation.
 """
 from __future__ import annotations
 
-import gc
 import math
 from typing import Any
 
 import numpy as np
 
-from inspector.core.registry import available, get
+from inspector.core.registry import available
 from inspector.core.result import Result
+from inspector.pipeline import resident
 
 ## Version du schéma JSON acceptée (champ `version` du graphe).
 SCHEMA_VERSION = 1
@@ -44,26 +44,18 @@ def _check_model(name: str) -> None:
 
 
 def infer(name: str, image: np.ndarray, category: str) -> Result:
-    """Charge un modèle, prédit, puis le décharge (économie de VRAM).
+    """!Prédit avec un détecteur chargé au premier usage puis gardé entre les appels.
 
-    Lève `UnknownModelError` si le modèle n'est pas enregistré.
+    Le chargement et l'éviction (LRU borné, nouvel essai sur mémoire épuisée) sont ceux de
+    `inspector.pipeline.resident.CACHE`.
+    @param name nom du modèle dans le registre.
+    @param image image HxWx3 uint8 (RGB).
+    @param category catégorie MVTec.
+    @return le `Result` du détecteur.
+    @throws UnknownModelError si le modèle n'est pas enregistré.
     """
     _check_model(name)
-    det = get(name)
-    det.load()
-    try:
-        return det.predict(image, category)
-    finally:
-        det.unload()
-        del det
-        gc.collect()
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except ImportError:
-            pass
+    return resident.CACHE.predict(name, image, category)
 
 
 def _check_node(n: dict[str, Any]) -> None:
