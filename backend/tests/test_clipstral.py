@@ -257,7 +257,8 @@ def test_calibration_without_holdout(mini_data, weights_root, fake_hub, monkeypa
     meta = weights.read_meta("clipstral", "widget_part")
     assert meta["library"] == "transformers" and 0.0 <= meta["threshold"] <= 1.0
     assert meta["revision"] == clipstral.revision() and meta["hf_model"] == clipstral.MODEL_ID
-    assert meta["val_metrics"]["f1"] == 1.0 and meta["val_metrics"]["auroc"] == 1.0
+    assert set(meta["val_metrics"]) == {"f1", "precision", "recall", "auroc_image"}
+    assert meta["val_metrics"]["f1"] == 1.0 and meta["val_metrics"]["auroc_image"] == 1.0
     assert meta["prompts"] == clipstral.prompts("widget_part")
 
 

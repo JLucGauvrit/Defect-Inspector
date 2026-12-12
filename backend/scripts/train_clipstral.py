@@ -72,7 +72,7 @@ def train(category: str, batch_size: int) -> Path:
     metrics = {"f1": f1,
                "precision": tp / int(pred.sum()) if pred.any() else None,
                "recall": tp / int(y.sum()),
-               "auroc": auroc(s, y)}
+               "auroc_image": auroc(s, y)}
     weights.write_meta(clipstral.ClipstralDetector.name, category, library="transformers",
                        library_version=_library_version(), threshold=threshold, val_metrics=metrics,
                        extra={"hf_model": clipstral.MODEL_ID, "revision": clipstral.revision(),
