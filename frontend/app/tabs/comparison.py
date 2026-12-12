@@ -20,8 +20,11 @@ def _card_md(name: str, family: str, body: str = "") -> str:
     return f"**{name}**  \n*{family}*" + (f"  \n{body}" if body else "")
 
 
-def build() -> None:
-    """!Construit l'onglet : une image, puis une carte par modèle (les `N_CARDS` premiers du registre)."""
+def build(inspection_image: gr.Image | None = None) -> None:
+    """!Construit l'onglet : une image, puis une carte par modèle (les `N_CARDS` premiers du registre).
+
+    @param inspection_image composant image de l'onglet Inspection ; accepté pour la reprise de l'image, pas encore utilisé.
+    """
     all_names = model_names()
     names = all_names[:N_CARDS]
     if len(all_names) > N_CARDS:
