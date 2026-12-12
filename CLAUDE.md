@@ -53,7 +53,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Documentation
 
-Générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`, page d'accueil `docs/mainpage.md` (voir `Doxyfile`).
+Générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`, page d'accueil `docs/mainpage.md` (voir `Doxyfile`). En ligne : https://docs-defect-inspector.gvrt.fr/namespaces.html
 
 - En local : `bash docs/build.sh` (`--strict` : sortie en 1 sur avertissement, comme la CI), puis ouvrir `docs/html/index.html` (`docs/html/` est ignoré par git). Graphviz (`dot`)
   est nécessaire pour les diagrammes de classes.

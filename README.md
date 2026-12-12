@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/ci.yml)
 [![Déploiement](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/deploy.yml)
-[![Documentation](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/docs.yml/badge.svg?branch=main)](https://docs.defect-inspector.gvrt.fr/)
+[![Documentation](https://github.com/JLucGauvrit/Defect-Inspector/actions/workflows/docs.yml/badge.svg?branch=main)](https://docs-defect-inspector.gvrt.fr/namespaces.html)
 [![Licence : MIT](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
 
 [![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -22,7 +22,7 @@
 [Architecture](#architecture) ·
 [API](#api) ·
 [Déploiement](#déploiement) ·
-[Documentation](https://docs.defect-inspector.gvrt.fr/)
+[Documentation](https://docs-defect-inspector.gvrt.fr/namespaces.html)
 
 </div>
 
@@ -342,7 +342,7 @@ seulement si elle diffère de 6g).
 ## Documentation
 
 La documentation de référence est générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`,
-et publiée sur **[docs.defect-inspector.gvrt.fr](https://docs.defect-inspector.gvrt.fr/)**.
+et publiée sur **[docs-defect-inspector.gvrt.fr](https://docs-defect-inspector.gvrt.fr/namespaces.html)**.
 
 ```bash
 bash docs/build.sh   # puis ouvrir docs/html/index.html (Doxygen, et Graphviz pour les diagrammes)

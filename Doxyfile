@@ -1,6 +1,7 @@
 # Documentation de Defect Inspector (src/inspector/ et app/) avec Doxygen.
 # Générer : doxygen Doxyfile  -> docs/html/index.html
 # Publiée sur GitHub Pages par .github/workflows/docs.yml à chaque push sur main.
+# En ligne : https://docs-defect-inspector.gvrt.fr/namespaces.html
 # Seules les options différentes des valeurs par défaut sont listées (doxygen -g pour la liste complète).
 
 PROJECT_NAME           = "Defect Inspector"
