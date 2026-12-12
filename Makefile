@@ -5,6 +5,10 @@ MODELS = patchcore efficientad yolo11n clipstral
 BATCH_SIZE ?= 4
 TRAIN = docker compose run --rm --build train
 WEIGHTS_MODELS ?= $(MODELS)
+# make eval : modèles à évaluer (vide : tous ceux qui ont des poids). CATEGORIES n'est passé à
+# evaluate.py que s'il vient de la ligne de commande ou de l'environnement (sinon : toutes les
+# catégories qui ont des poids).
+EVAL_MODELS ?=
 
 .PHONY: dev down logs test data train train-all eval publish-weights pull-weights prod-up prod-down prod-logs gpu-check
 
@@ -27,9 +31,9 @@ data:       ## MVTec AD dans ./data, découpage dans backend/configs/splits, exe
 train:      ## make train MODEL=patchcore CATEGORIES=metal_nut (virgules ou espaces) [BATCH_SIZE=4]
 	$(TRAIN) scripts/train.py --model $(MODEL) --categories $(CATEGORIES) --batch-size $(BATCH_SIZE)
 
-eval:       ## benchmark sur le holdout -> backend/results/benchmark.json [MODELS="patchcore yolo11n"] [CATEGORIES=metal_nut]
+eval:       ## benchmark sur le holdout -> backend/results/benchmark.json [EVAL_MODELS="patchcore yolo11n"] [CATEGORIES=metal_nut]
 	$(TRAIN) scripts/evaluate.py \
-	  $(if $(filter command line environment,$(origin MODELS)),--models $(MODELS)) \
+	  $(if $(EVAL_MODELS),--models $(EVAL_MODELS)) \
 	  $(if $(filter command line environment,$(origin CATEGORIES)),--categories $(CATEGORIES))
 
 train-all:  ## tous les modèles, l'un après l'autre, sur CATEGORIES

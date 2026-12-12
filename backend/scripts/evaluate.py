@@ -20,6 +20,10 @@ Ligne d'un modèle : AUROC et F1 sont la moyenne des catégories évaluées, nul
 n'est pas calculable (une moyenne partielle ne serait pas comparable d'un modèle à l'autre). La
 latence est la moyenne de toutes les mesures gardées. `per_category` donne l'AUROC image de chaque
 catégorie (null si non calculable). Aucune valeur n'est inventée : une métrique impossible vaut null.
+
+Le fichier est réécrit avec les seuls modèles évalués, sauf : `--merge` garde les lignes des autres
+modèles, et un modèle en échec garde toujours sa ligne précédente (avec un avertissement). Si tous
+les modèles échouent, le fichier n'est pas touché.
 """
 from __future__ import annotations
 
@@ -215,24 +219,28 @@ def evaluate_category(detector, model: str, category: str) -> dict:
 
 
 def evaluate_model(name: str, categories: list[str], log=print) -> tuple[dict, dict]:
-    """!Évalue un détecteur du registre sur plusieurs catégories, puis le décharge.
+    """!Évalue un détecteur du registre sur plusieurs catégories, une à la fois.
+
+    Le détecteur est chargé puis déchargé autour de chaque catégorie : `CategoryDetector` garde un
+    modèle par catégorie servie, toutes les catégories ensemble pourraient épuiser la VRAM.
+    `unload()` est appelé même si `load()` échoue à mi-chemin.
     @param name nom du modèle dans le registre.
     @param categories catégories à évaluer (poids et découpage présents).
     @param log fonction d'affichage de la progression.
     @return (ligne au schéma de `inspector.benchmark`, détail par catégorie).
     """
     detector = registry.get(name)
-    detector.load()
     detail: dict[str, dict] = {}
-    try:
-        for category in categories:
+    for category in categories:
+        try:
+            detector.load()
             m = evaluate_category(detector, name, category)
-            detail[category] = m
-            log(f"   {name} / {category} : {m['n_images']} images, AUROC image {_fmt(m['auroc_image'])}, "
-                f"AUROC pixel {_fmt(m['auroc_pixel'])}, F1 {_fmt(m['f1'])}, "
-                f"latence {_fmt(m['latency_ms'], 1)} ms ({m['hardware']})")
-    finally:
-        detector.unload()
+        finally:
+            detector.unload()
+        detail[category] = m
+        log(f"   {name} / {category} : {m['n_images']} images, AUROC image {_fmt(m['auroc_image'])}, "
+            f"AUROC pixel {_fmt(m['auroc_pixel'])}, F1 {_fmt(m['f1'])}, "
+            f"latence {_fmt(m['latency_ms'], 1)} ms ({m['hardware']})")
 
     kept = [x for m in detail.values() for x in m.pop("_latencies")]
     devices = {m["hardware"] for m in detail.values()}
@@ -276,24 +284,52 @@ def _names(values: list[str] | None) -> list[str]:
     return out
 
 
-def write_benchmark(path: Path, rows: list[dict], details: dict, merge: bool) -> None:
+def _read_previous(path: Path) -> tuple[list[dict], dict] | None:
+    """!Lignes et détail d'un fichier de benchmark existant.
+    @param path fichier à relire.
+    @return (lignes, détail par modèle), ([], {}) si le fichier n'existe pas, None s'il est illisible.
+    """
+    if not path.is_file():
+        return [], {}
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    rows = old.get("rows") if isinstance(old, dict) else old
+    if not isinstance(rows, list):
+        return None
+    details = old.get("details") if isinstance(old, dict) else None
+    return ([r for r in rows if isinstance(r, dict) and r.get("model")],
+            details if isinstance(details, dict) else {})
+
+
+def write_benchmark(path: Path, rows: list[dict], details: dict, merge: bool,
+                    failed: list[str] | tuple = ()) -> None:
     """!Écrit le fichier de benchmark (remplacement atomique).
+
+    Les lignes déjà présentes dans le fichier sont gardées pour les modèles en échec (toujours, avec
+    un avertissement : un échec ne doit pas effacer un résultat précédent) et, avec `merge`, pour tous
+    les modèles non évalués. Un fichier existant illisible est remplacé, avec un avertissement.
     @param path fichier de sortie.
     @param rows lignes des modèles évalués.
     @param details détail par modèle puis par catégorie.
     @param merge True : garde les lignes des autres modèles déjà présentes dans le fichier.
+    @param failed modèles dont l'évaluation a échoué.
     """
     out_rows, out_details = list(rows), dict(details)
-    if merge and path.is_file():
-        try:
-            old = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            old = {}
-        old_rows = old.get("rows", []) if isinstance(old, dict) else old if isinstance(old, list) else []
+    if merge or failed:
+        previous = _read_previous(path)
+        if previous is None:
+            print(f"Attention : {path} existant illisible (JSON invalide), remplacé sans en garder aucune "
+                  "ligne.", file=sys.stderr)
+            previous = [], {}
+        old_rows, old_details = previous
         done = {r["model"] for r in rows}
-        out_rows = [r for r in old_rows if isinstance(r, dict) and r.get("model") not in done] + out_rows
-        if isinstance(old, dict) and isinstance(old.get("details"), dict):
-            out_details = {k: v for k, v in old["details"].items() if k not in done} | out_details
+        keep = {r["model"] for r in old_rows if r["model"] not in done and (merge or r["model"] in failed)}
+        for m in sorted(keep & set(failed)):
+            print(f"Attention : {m} en échec, sa ligne précédente est gardée telle quelle.", file=sys.stderr)
+        out_rows = [r for r in old_rows if r["model"] in keep] + out_rows
+        out_details = {k: v for k, v in old_details.items() if k in keep} | out_details
     data = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "subset": "holdout", "per_category_metric": PER_CATEGORY_METRIC,
             "pixel_size": PIXEL_SIZE, "warmup_images": WARMUP,
@@ -352,14 +388,14 @@ def main(argv: list[str] | None = None) -> int:
         try:
             row, detail = evaluate_model(m, cats, log=lambda s: print(s, flush=True))
         except Exception as exc:  # un modèle en échec ne doit pas perdre les résultats des autres
-            print(f"   {m} : échec de l'évaluation ({type(exc).__name__} : {exc}), aucune ligne écrite",
+            print(f"   {m} : échec de l'évaluation ({type(exc).__name__} : {exc}), aucune nouvelle ligne",
                   file=sys.stderr)
             failed.append(m)
             continue
         rows.append(row)
         details[m] = detail
     if rows:
-        write_benchmark(output, rows, details, args.merge)
+        write_benchmark(output, rows, details, args.merge, failed)
         print(f"Benchmark écrit : {output} ({len(rows)} modèle(s))")
     return 1 if failed or not rows else 0
 

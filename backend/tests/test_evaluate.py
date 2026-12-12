@@ -48,25 +48,40 @@ class Probe:
     family = "Test"
     needs_defect_images = False
 
-    def __init__(self, name="probe", invert=False, heat=True, latency=None, fail=False):
+    def __init__(self, name="probe", invert=False, heat=True, latency=None, fail=False, fail_load=False,
+                 devices=("cpu",)):
         self.name = name
         self.invert = invert
         self.heat = heat
         self.latency = latency or (lambda i: 1.0)
         self.fail = fail
+        self.fail_load = fail_load
+        self.devices = list(devices)
         self.device = None
         self.seen = []
         self.count = {}
+        self.loads = 0
+        self.unloads = 0
+        self.active = set()  # catégories chargées depuis le dernier load()
+        self.max_active = 0
 
     def load(self):
-        self.device = "cpu"
+        self.loads += 1
+        if self.fail_load:
+            raise RuntimeError("chargement impossible")
+        self.device = self.devices[(self.loads - 1) % len(self.devices)]
 
     def unload(self):
+        self.unloads += 1
+        self.active.clear()
         self.device = None
 
     def predict(self, image, category):
         if self.fail:
             raise RuntimeError("panne simulée")
+        assert self.device is not None, "predict sans load()"
+        self.active.add(category)
+        self.max_active = max(self.max_active, len(self.active))
         self.seen.append((category, int(image[0, 0, 0])))
         i = self.count.get(category, 0)
         self.count[category] = i + 1
@@ -306,3 +321,84 @@ def test_main_failed_model_keeps_others(ev, env, monkeypatch):
     assert ev.main([]) == 1
     rows, _ = benchmark.load_rows()
     assert [r["model"] for r in rows] == ["probe"]
+
+
+def test_one_category_loaded_at_a_time(ev, env):
+    cats = ["alpha", "beta", "gamma"]
+    for cat in cats:
+        make_category(env, ev.PIXEL_SIZE, cat, VAL, HOLDOUT)
+        _weights("probe", cat)
+    probe = Probe()
+    registry.register("probe", lambda: probe)
+    ev.evaluate_model("probe", cats, log=lambda s: None)
+    assert probe.loads == probe.unloads == len(cats)
+    assert probe.max_active == 1 and probe.device is None
+
+
+def test_unload_even_if_load_fails(ev, env):
+    make_category(env, ev.PIXEL_SIZE, "alpha", VAL, HOLDOUT)
+    _weights("probe", "alpha")
+    probe = Probe(fail_load=True)
+    registry.register("probe", lambda: probe)
+    with pytest.raises(RuntimeError, match="chargement"):
+        ev.evaluate_model("probe", ["alpha"], log=lambda s: None)
+    assert probe.loads == probe.unloads == 1
+
+
+def test_mixed_hardware_gives_null(ev, env):
+    for cat in ("alpha", "beta"):
+        make_category(env, ev.PIXEL_SIZE, cat, VAL, HOLDOUT)
+        _weights("probe", cat)
+    registry.register("probe", lambda: Probe(devices=("cuda", "cpu")))
+    row, detail = ev.evaluate_model("probe", ["alpha", "beta"], log=lambda s: None)
+    assert detail["alpha"]["hardware"] == "gpu" and detail["beta"]["hardware"] == "cpu"
+    assert row["hardware"] is None
+
+
+def test_model_without_weights_skipped(ev, env, monkeypatch, capsys):
+    make_category(env, ev.PIXEL_SIZE, "alpha", VAL, HOLDOUT)
+    _weights("probe", "alpha")
+    zero_shot = Probe("clipstral")  # enregistré sans poids, comme Clipstral
+    _register(ev, monkeypatch, Probe(), zero_shot)
+    assert ev.main([]) == 0
+    assert "clipstral" in capsys.readouterr().err
+    rows, _ = benchmark.load_rows()
+    assert [r["model"] for r in rows] == ["probe"]
+    assert zero_shot.loads == 0
+
+
+def test_real_registry_ignores_fake_mode(ev, env, monkeypatch, capsys):
+    monkeypatch.setenv("INSPECTOR_FAKE", "1")
+    make_category(env, ev.PIXEL_SIZE, "alpha", VAL, HOLDOUT)
+    assert ev.main([]) == 1  # aucun poids : rien à évaluer
+    names = registry.available()
+    assert not any(n.startswith("fake") for n in names)
+    assert set(names) <= {"clipstral"}  # seul détecteur enregistrable sans poids
+    assert not (env / "results" / "benchmark.json").exists()
+
+
+def test_merge_with_unreadable_file_warns(ev, env, monkeypatch, capsys):
+    make_category(env, ev.PIXEL_SIZE, "alpha", VAL, HOLDOUT)
+    _weights("probe", "alpha")
+    _register(ev, monkeypatch, Probe())
+    out = env / "out.json"
+    out.write_text("{pas du json", encoding="utf-8")
+    assert ev.main(["--merge", "--output", str(out)]) == 0
+    assert "illisible" in capsys.readouterr().err
+    assert [r["model"] for r in json.loads(out.read_text(encoding="utf-8"))["rows"]] == ["probe"]
+
+
+def test_failed_model_keeps_previous_row(ev, env, monkeypatch, capsys):
+    make_category(env, ev.PIXEL_SIZE, "alpha", VAL, HOLDOUT)
+    _weights("probe", "alpha")
+    _weights("broken", "alpha")
+    broken = Probe("broken", invert=True)
+    _register(ev, monkeypatch, Probe(), broken)
+    assert ev.main([]) == 0
+    broken.fail = True
+    assert ev.main([]) == 1  # sans --merge
+    assert "ligne précédente" in capsys.readouterr().err
+    rows, _ = benchmark.load_rows()
+    assert {r["model"]: r["auroc_image"] for r in rows} == {"broken": 0.0, "probe": 1.0}
+    data = json.loads((env / "results" / "benchmark.json").read_text(encoding="utf-8"))
+    assert set(data["details"]) == {"broken", "probe"}

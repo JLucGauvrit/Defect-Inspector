@@ -72,9 +72,11 @@ traiter ; l'interface en remplit la liste « Catégorie MVTec ».
 
 ## Benchmark
 
-`backend/scripts/evaluate.py` (`make eval`, options `MODELS` et `CATEGORIES`) remplit le registre comme
-l'API (détecteurs qui ont des poids), puis évalue chaque détecteur sur chaque catégorie qui a des poids,
-avec les seules images du holdout : ni train ni val n'entrent dans les métriques. Il écrit
+`backend/scripts/evaluate.py` (`make eval`, variables facultatives `EVAL_MODELS` et `CATEGORIES`, en
+ligne de commande ou dans l'environnement) remplit le registre comme l'API (détecteurs qui ont des
+poids), puis évalue chaque détecteur sur chaque catégorie qui a des poids, avec les seules images du
+holdout : ni train ni val n'entrent dans les métriques. Le détecteur est chargé puis déchargé autour
+de chaque catégorie, pour ne jamais garder en VRAM les modèles de plusieurs catégories. Il écrit
 `backend/results/benchmark.json`, une ligne par modèle au schéma de `inspector.benchmark` :
 
 - AUROC image (score) et AUROC pixel (heatmaps et masques ramenés à 256 x 256), F1 au seuil calibré sur
@@ -85,8 +87,12 @@ avec les seules images du holdout : ni train ni val n'entrent dans les métrique
 
 Aucune valeur n'est inventée : une métrique impossible vaut null (une seule classe dans le holdout,
 pas de heatmap, masque absent, pas de seuil dans `meta.json`, moins de 6 images pour la latence). Le
-fichier contient aussi, hors des lignes, le détail par catégorie (`details`). Le vrai benchmark est
-produit sur la VM GPU puis commité.
+fichier contient aussi, hors des lignes, le détail par catégorie (`details`).
+
+Le fichier est réécrit avec les seuls modèles évalués : `--merge` garde les lignes des autres modèles,
+et un modèle dont l'évaluation échoue garde toujours sa ligne précédente (avec un avertissement). Un
+fichier existant illisible est remplacé, avec un avertissement. Le vrai benchmark est produit sur la
+VM GPU puis commité.
 
 ## Données
 
