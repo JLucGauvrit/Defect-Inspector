@@ -77,8 +77,8 @@ L'interface Gradio a quatre onglets :
 
 Côté plateforme :
 
-- une API d'inférence GPU avec un registre de détecteurs chargés et déchargés à la demande, et des
-  inférences sérialisées (un seul GPU) ;
+- une API d'inférence GPU avec un registre de détecteurs chargés au premier usage puis gardés en
+  mémoire (LRU borné par `INSPECTOR_MAX_LOADED`), et des inférences sérialisées (un seul GPU) ;
 - une préparation des données reproductible : découpage `val` / `holdout` stratifié, graine fixe,
   découpage commité ; le `holdout` n'est vu par aucun modèle ;
 - un environnement de dev conteneurisé avec rechargement à chaud (Compose Watch) ;

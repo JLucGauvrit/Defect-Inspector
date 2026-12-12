@@ -270,3 +270,51 @@ def test_calibration_refuses_holdout(mini_data, weights_root, fake_hub, monkeypa
     with pytest.raises(splits.HoldoutLeakError):
         tc.train("widget_part", batch_size=4)
     assert fake_hub["load"] == [] and not weights.has_weights("clipstral", "widget_part")
+
+
+def test_vram_needed(mini_data, weights_root, fake_hub, fake_gpu, monkeypatch):
+    """VRAM annoncée : poids float16 et marge avant chargement sur GPU, 0 sur CPU ou une fois chargé."""
+    monkeypatch.delenv(clipstral.DTYPE_ENV, raising=False)
+    det = clipstral.ClipstralDetector()
+    det.load()
+    assert det.vram_needed("widget_part") == clipstral.weights_bytes("float16") + clipstral.VRAM_MARGIN
+    det._ensure_model()
+    assert det.vram_needed("widget_part") == 0
+    det.unload()
+    det.load()
+    det.device = "cpu"
+    assert det.vram_needed("widget_part") == 0
+
+
+def test_cache_evicts_others_instead_of_cpu_fallback(mini_data, weights_root, fake_hub, fake_gpu, monkeypatch):
+    """Détecteur résident qui occupe la VRAM : le cache le décharge, Clipstral se charge sur GPU et non sur CPU."""
+    from inspector.pipeline import resident
+
+    monkeypatch.delenv(clipstral.DTYPE_ENV, raising=False)
+
+    class Hog:
+        """Détecteur qui occupe 6 Go de VRAM tant qu'il est chargé."""
+
+        name, family, needs_defect_images = "hog", "Test", False
+
+        def load(self):
+            fake_gpu["free"] -= 6 * 1024**3
+
+        def unload(self):
+            fake_gpu["free"] += 6 * 1024**3
+
+        def predict(self, image, category):
+            return None
+
+    def load_category(self, category, path):  # sans tenseur envoyé sur un GPU qui n'existe pas
+        self._ensure_model()
+        return {}
+
+    monkeypatch.setattr(clipstral.ClipstralDetector, "_load_category", load_category)
+    monkeypatch.setattr(clipstral.ClipstralDetector, "_infer", lambda self, state, image, category: (0.5, None, []))
+    monkeypatch.setattr(registry, "_FACTORIES", {"hog": Hog, "clipstral": clipstral.ClipstralDetector})
+    cache = resident.DetectorCache(max_loaded=4)
+    cache.predict("hog", WHITE, "widget_part")  # 2 Go libres : sans éviction, Clipstral partirait sur CPU
+    cache.predict("clipstral", WHITE, "widget_part")
+    assert fake_hub["load"] == [("cuda", "float16")] and cache.names() == ["clipstral"]
+    cache.clear()

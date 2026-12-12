@@ -6,15 +6,18 @@
   lourdes (anomalib, ultralytics, transformers) via `_setup()` ;
 - `predict(image, category)` charge au premier appel les poids de la catégorie
   (`_load_category`), puis mesure la latence autour de l'inférence seule (`_infer`) ;
-- `unload()` oublie les modèles chargés (`_release`) puis vide le cache CUDA.
+- `unload()` oublie les modèles chargés (`_release`), remet le détecteur dans l'état d'avant `load()`
+  puis rend la mémoire (`free_memory` : ramasse-miettes, cache CUDA, tas C sous Linux).
 
 Une sous-classe définit `name`, `family`, `needs_defect_images` et les méthodes `_setup`,
-`_load_category`, `_infer`, et si besoin `_release`.
+`_load_category`, `_infer`, et si besoin `_release` : tout ce que `_setup` ou `_load_category`
+gardent hors de `_models` doit y être oublié, sinon `unload()` ne rend pas la mémoire.
 """
 from __future__ import annotations
 
 import gc
 import logging
+import sys
 import time
 from typing import Any
 
@@ -57,6 +60,37 @@ def free_cuda() -> None:
         return
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+
+
+def trim_heap() -> bool:
+    """!Rend au système la mémoire libre du tas C (`malloc_trim(0)` de la glibc), sous Linux seulement.
+
+    Sans cet appel, la mémoire libérée par Python et torch reste souvent réservée par l'allocateur
+    (fragmentation) : la RSS du processus ne baisse pas après `unload()`.
+    @return True si l'appel a eu lieu, False hors Linux ou sans glibc (musl, bibliothèque introuvable).
+    """
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        return False
+    return True
+
+
+def free_memory() -> None:
+    """!Rend la mémoire d'un modèle oublié : ramasse-miettes, cache CUDA, puis tas C (`trim_heap`).
+
+    torch n'est pas importé ici : s'il ne l'a jamais été, aucune mémoire CUDA n'est à rendre
+    (détecteurs factices, CI sans torch).
+    """
+    gc.collect()
+    torch = sys.modules.get("torch")
+    if torch is not None and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    trim_heap()
 
 
 class CategoryDetector:
@@ -102,6 +136,18 @@ class CategoryDetector:
     def _release(self) -> None:
         """!Libère ce que `_setup` a gardé en plus de `_models` (rien par défaut)."""
 
+    def vram_needed(self, category: str) -> int:
+        """!VRAM libre qu'il faudrait au prochain `predict` sur cette catégorie pour charger sur GPU.
+
+        Consulté par `inspector.pipeline.resident.DetectorCache` avant chaque prédiction : si la VRAM libre
+        est plus petite, les autres détecteurs chargés sont déchargés d'abord. À redéfinir par un détecteur
+        qui, faute de VRAM, se replierait sur CPU sans lever d'erreur (Clipstral) ; les autres manquent
+        de mémoire en levant `torch.cuda.OutOfMemoryError`, ce que le cache rattrape déjà.
+        @param category catégorie MVTec de la prochaine prédiction.
+        @return octets requis, 0 si rien n'est à charger sur GPU (0 par défaut).
+        """
+        return 0
+
     # --- contrat Detector ---
 
     def load(self) -> None:
@@ -115,11 +161,16 @@ class CategoryDetector:
         self._setup()
 
     def unload(self) -> None:
-        """!Oublie tous les modèles chargés et libère la VRAM."""
+        """!Oublie tous les modèles chargés et rend la mémoire (VRAM, RAM).
+
+        Le détecteur revient à l'état d'avant `load()` (`device` à None) : un `predict` sans nouveau
+        `load()` lève RuntimeError au lieu de travailler sur un périphérique oublié.
+        """
         self._models.clear()
         self._meta.clear()
         self._release()
-        free_cuda()
+        self.device = None
+        free_memory()
 
     def _sync(self) -> None:
         """Attend la fin des calculs GPU en cours, pour une latence exacte (sans effet sur CPU)."""

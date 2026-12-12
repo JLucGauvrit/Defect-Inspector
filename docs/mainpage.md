@@ -20,9 +20,10 @@ Deux services Docker :
 | `backend/src/inspector/core/registry.py` | Registre des détecteurs et contrat `Detector` (`load`, `unload`, `predict`). |
 | `backend/src/inspector/core/fake.py` | Détecteurs factices reproductibles (`INSPECTOR_FAKE=1`). |
 | `backend/src/inspector/pipeline/graph.py` | Graphe de pipeline JSON (schéma v1) et son exécuteur. |
+| `backend/src/inspector/pipeline/resident.py` | Détecteurs gardés chargés entre les requêtes : LRU borné par `INSPECTOR_MAX_LOADED` (4 par défaut), autres détecteurs déchargés si la VRAM annoncée (`vram_needed`) manque, tout déchargé puis nouvel essai sur mémoire épuisée. |
 | `backend/src/inspector/bootstrap.py` | Enregistrement des détecteurs au démarrage de l'API. |
 | `backend/src/inspector/detectors/__init__.py` | Liste des détecteurs réels ; `register_available` n'enregistre que ceux qui ont des poids (Clipstral excepté). |
-| `backend/src/inspector/detectors/base.py` | `CategoryDetector` : poids chargés par catégorie au premier `predict`, latence de l'inférence seule, libération de la VRAM. |
+| `backend/src/inspector/detectors/base.py` | `CategoryDetector` : poids chargés par catégorie au premier `predict`, latence de l'inférence seule, `unload` qui rend la mémoire (VRAM, cache CUDA, tas C via `malloc_trim` sous Linux). |
 | `backend/src/inspector/weights.py` | Poids sous `INSPECTOR_WEIGHTS_DIR/<modèle>/<catégorie>/` et leur `meta.json` (version, date, seuil, métriques val). |
 | `backend/src/inspector/hub.py` | Poids sur le Hugging Face Hub : publication (`push`), synchronisation de la prod (`pull`) et préchauffage des détecteurs (`warmup`), lancés par le service `weights-sync`. |
 | `backend/src/inspector/calibration.py` | Seuil de décision calibré sur val (F1 maximal). |
@@ -41,8 +42,10 @@ Deux services Docker :
 1. Au démarrage de l'API, `inspector.bootstrap` enregistre les détecteurs dans le registre
    (les vrais via `inspector.detectors`, ou les factices si `INSPECTOR_FAKE=1`).
 2. Un onglet envoie l'image à `POST /infer` via `app.client`.
-3. L'API appelle `inspector.pipeline.graph.infer` : le modèle est chargé, prédit, puis déchargé
-   pour libérer la VRAM. Les inférences passent une par une.
+3. L'API appelle `inspector.pipeline.graph.infer` : le modèle est chargé à sa première requête puis
+   gardé en mémoire (`inspector.pipeline.resident`). Au-delà de `INSPECTOR_MAX_LOADED` modèles, le
+   moins récemment utilisé est déchargé ; sur mémoire épuisée, tous le sont avant un nouvel essai.
+   Les inférences passent une par une, et l'arrêt de l'API décharge tout.
 4. Le résultat revient en JSON (heatmap en PNG), est décodé par `app.client` puis affiché par
    les fonctions de `app/common.py`.
 

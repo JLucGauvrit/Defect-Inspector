@@ -14,7 +14,8 @@ Le code du modèle est distant (`trust_remote_code=True`) : la révision du dép
 
 Le même modèle sert toutes les catégories : il est chargé une fois, au premier besoin, puis gardé
 jusqu'à `unload()`. Si la VRAM libre ne suffit pas, ou si le chargement sur GPU manque de mémoire,
-il est chargé sur CPU (avertissement dans le journal).
+il est chargé sur CPU (avertissement dans le journal). `vram_needed` annonce la VRAM requise : le cache
+des détecteurs (`inspector.pipeline.resident`) décharge d'abord les autres modèles pour éviter ce repli.
 """
 from __future__ import annotations
 
@@ -151,6 +152,23 @@ class ClipstralDetector(CategoryDetector):
     def _setup(self) -> None:
         """Vérifie que transformers est installé ; le modèle n'est chargé qu'au premier besoin."""
         import transformers  # noqa: F401
+
+    def vram_needed(self, category: str) -> int:
+        """!VRAM libre requise pour charger le modèle sur GPU : poids et marge, tant qu'il n'est pas chargé.
+
+        Sans cela, `_ensure_model` se replierait sur CPU (environ 160 s par requête) quand d'autres détecteurs
+        gardés chargés occupent la VRAM : le cache les décharge d'abord (voir `inspector.pipeline.resident`).
+        @param category catégorie MVTec (le modèle est le même pour toutes).
+        @return octets requis, 0 si le modèle est déjà chargé ou si aucun GPU n'est utilisable.
+        """
+        if self._clip is not None or self.device != "cuda":
+            return 0
+        import torch
+
+        if not torch.cuda.is_available():
+            return 0
+        bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
+        return weights_bytes(choose_dtype("cuda", bf16)) + VRAM_MARGIN
 
     def _ensure_model(self) -> dict[str, Any]:
         """Charge le modèle une fois : GPU si la VRAM libre suffit, CPU sinon (ou après un OOM)."""
