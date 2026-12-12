@@ -13,8 +13,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Poids : `make publish-weights MODEL=... CATEGORIES=...` (dépôt public `INSPECTOR_WEIGHTS_REPO`, `HF_TOKEN` en écriture dans `.env`), `make pull-weights` (poids publiés vers le volume, puis préchauffage). En prod, le service `weights-sync` fait `python -m inspector.hub sync` avant l'`api` à chaque `make prod-up`.
 - Lint : `ruff check backend frontend` (règles fixées dans `ruff.toml` à la racine).
 - `make prod-up | prod-logs | prod-down | gpu-check` (fichier `docker-compose.prod.yaml`)
-- CI : `.github/workflows/tests.yml`, tests back et front (ubuntu-latest, `INSPECTOR_FAKE=1`) à chaque push sur `dev` (fusions comprises) et pour chaque pull request vers `dev`.
-- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` : `tests.yml` (appelé via `workflow_call`) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]`, attente que `defect-inspector-api` et `defect-inspector-ui` soient sains, `gpu-check`. `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
+- CI : `.github/workflows/ci.yml`, à chaque push sur `dev` (fusions comprises) et pour chaque pull request vers `dev` ou `main` : pytest + `ruff check` des deux services (ubuntu-latest, `INSPECTOR_FAKE=1`, `fail-fast: false`), `bash docs/build.sh --strict` (échec sur tout avertissement Doxygen), build de l'image `ui` de prod. L'image `api` (CUDA) n'est construite qu'au déploiement.
+- CD : `.github/workflows/deploy.yml`, à chaque push sur `main` sauf s'il ne touche que la doc (`paths-ignore` : `docs/**`, `*.md`, `.claude/**`, `Doxyfile`, `docs.yml`) : `ci.yml` (appelé via `workflow_call`) puis `make prod-up` sur le runner auto-hébergé `[self-hosted, linux]` (`timeout-minutes: 90`), attente que `defect-inspector-api` et `defect-inspector-ui` soient sains, `gpu-check` et `torch.cuda.is_available()`. `MEM_LIMIT` vient de la variable Actions facultative (6g par défaut).
 
 ## Architecture
 
@@ -55,14 +55,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`, page d'accueil `docs/mainpage.md` (voir `Doxyfile`).
 
-- En local : `doxygen Doxyfile`, puis ouvrir `docs/html/index.html` (`docs/html/` est ignoré par git). Graphviz (`dot`)
+- En local : `bash docs/build.sh` (`--strict` : sortie en 1 sur avertissement, comme la CI), puis ouvrir `docs/html/index.html` (`docs/html/` est ignoré par git). Graphviz (`dot`)
   est nécessaire pour les diagrammes de classes.
 - CI : `.github/workflows/docs.yml` génère et déploie sur GitHub Pages à chaque push sur `main` touchant `backend/src/`,
   `frontend/app/`, `docs/`, `Doxyfile` ou le workflow ; lancement manuel possible, depuis `main` seulement (job
-  sauté sur une autre branche). Les avertissements Doxygen apparaissent
-  en annotation `::warning::` sans faire échouer le job. Le dépôt doit avoir Settings > Pages > Source = "GitHub Actions".
+  sauté sur une autre branche). Les deux workflows passent par `docs/build.sh` : un avertissement Doxygen fait
+  échouer `ci.yml` (donc la pull request), et n'est qu'une annotation `::warning::` dans `docs.yml`. Le dépôt doit
+  avoir Settings > Pages > Source = "GitHub Actions".
 - `HIDE_UNDOC_MEMBERS = YES` : une fonction, classe ou module sans docstring n'apparaît pas. Documenter tout nouvel
-  élément public et vérifier les avertissements du workflow.
+  élément public : sinon avertissement, et la CI échoue.
 - Style : une docstring `"""..."""` simple est affichée telle quelle. Pour une doc formatée, commencer par `"""!` et
   utiliser `@param`, `@return`, `@throws`. Documenter les attributs avec un commentaire `##` sur la ligne au-dessus.
   Dès qu'un `@param` est présent, documenter tous les paramètres (sinon avertissement).
