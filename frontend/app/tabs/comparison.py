@@ -69,7 +69,7 @@ def build() -> None:
             v[k] = "Analyse en cours..."
             yield out(_banner(f"Analyse en cours : {done}/{total} ({n})"))
             try:
-                res = api().infer(img, n, cat)  # l'API charge, prédit, décharge
+                res = api().infer(img, n, cat)  # modèle gardé chargé par l'API après le premier appel
                 im[k] = overlay(img, res)
                 ko = res.is_defect
                 defects += ko

@@ -241,3 +241,20 @@ def test_pipeline_malformed_graph_is_422(client, graph):
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
                     data={"category": "bottle", "graph": json.dumps(graph)})
     assert r.status_code == 422
+
+
+def test_infer_keeps_model_loaded_until_shutdown(monkeypatch):
+    """Le détecteur reste chargé entre deux /infer sur un même modèle ; l'arrêt de l'API le décharge."""
+    from inspector.pipeline import resident
+
+    cache = resident.DetectorCache(max_loaded=4)
+    monkeypatch.setattr(resident, "CACHE", cache)
+    with TestClient(app) as c:
+        for _ in range(2):
+            r = c.post("/infer", files={"image": ("x.png", png(), "image/png")},
+                       data={"model": "fake-statistique", "category": "bottle"})
+            assert r.status_code == 200
+        assert cache.names() == ["fake-statistique"]
+        det = cache._loaded["fake-statistique"][1]
+        assert det.loaded
+    assert cache.names() == [] and not det.loaded
