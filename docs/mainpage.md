@@ -49,7 +49,8 @@ Deux services Docker :
 4. Le résultat revient en JSON (heatmap en PNG), est décodé par `app.client` puis affiché par
    les fonctions de `app/common.py`.
 
-L'onglet Benchmark ne fait aucun calcul : l'API relit `results/benchmark.json`.
+L'onglet Benchmark ne fait aucun calcul : l'API relit `results/benchmark.json`, produit par
+`backend/scripts/evaluate.py` (voir Benchmark).
 
 ## Entraînement
 
@@ -68,6 +69,24 @@ Sans `INSPECTOR_FAKE=1`, un détecteur n'est enregistré que s'il a des poids po
 catégorie (Clipstral excepté), et `/health` répond 503 tant qu'aucun n'est enregistré.
 `/categories` donne les catégories qui ont un découpage et qu'au moins un modèle enregistré sait
 traiter ; l'interface en remplit la liste « Catégorie MVTec ».
+
+## Benchmark
+
+`backend/scripts/evaluate.py` (`make eval`, options `MODELS` et `CATEGORIES`) remplit le registre comme
+l'API (détecteurs qui ont des poids), puis évalue chaque détecteur sur chaque catégorie qui a des poids,
+avec les seules images du holdout : ni train ni val n'entrent dans les métriques. Il écrit
+`backend/results/benchmark.json`, une ligne par modèle au schéma de `inspector.benchmark` :
+
+- AUROC image (score) et AUROC pixel (heatmaps et masques ramenés à 256 x 256), F1 au seuil calibré sur
+  val lu dans `meta.json` (jamais recalibré sur le holdout) ; la valeur d'une ligne est la moyenne des
+  catégories, null si l'une d'elles n'est pas calculable ;
+- latence : moyenne de `latency_ms`, les 5 premières images de chaque catégorie exclues (chauffe) ;
+- `per_category` : AUROC image de chaque catégorie ; `hardware` : périphérique réellement utilisé.
+
+Aucune valeur n'est inventée : une métrique impossible vaut null (une seule classe dans le holdout,
+pas de heatmap, masque absent, pas de seuil dans `meta.json`, moins de 6 images pour la latence). Le
+fichier contient aussi, hors des lignes, le détail par catégorie (`details`). Le vrai benchmark est
+produit sur la VM GPU puis commité.
 
 ## Données
 

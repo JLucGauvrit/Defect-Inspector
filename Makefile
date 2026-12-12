@@ -6,7 +6,7 @@ BATCH_SIZE ?= 4
 TRAIN = docker compose run --rm --build train
 WEIGHTS_MODELS ?= $(MODELS)
 
-.PHONY: dev down logs test data train train-all publish-weights pull-weights prod-up prod-down prod-logs gpu-check
+.PHONY: dev down logs test data train train-all eval publish-weights pull-weights prod-up prod-down prod-logs gpu-check
 
 dev:        ## UI + API en local avec le GPU, code synchronisé (Compose Watch), rechargement auto
 	docker compose up --build --watch
@@ -26,6 +26,11 @@ data:       ## MVTec AD dans ./data, découpage dans backend/configs/splits, exe
 
 train:      ## make train MODEL=patchcore CATEGORIES=metal_nut (virgules ou espaces) [BATCH_SIZE=4]
 	$(TRAIN) scripts/train.py --model $(MODEL) --categories $(CATEGORIES) --batch-size $(BATCH_SIZE)
+
+eval:       ## benchmark sur le holdout -> backend/results/benchmark.json [MODELS="patchcore yolo11n"] [CATEGORIES=metal_nut]
+	$(TRAIN) scripts/evaluate.py \
+	  $(if $(filter command line environment,$(origin MODELS)),--models $(MODELS)) \
+	  $(if $(filter command line environment,$(origin CATEGORIES)),--categories $(CATEGORIES))
 
 train-all:  ## tous les modèles, l'un après l'autre, sur CATEGORIES
 	set -e; for m in $(MODELS); do \
