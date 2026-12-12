@@ -44,19 +44,23 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Vérifier l'espace disque
-        # Le build CUDA + torch demande plusieurs Go ; disque plein = runner qui plante sans message clair.
+        # Disque plein = runner qui plante sans message clair (« No space left on device » puis perte de contact).
+        # Un build complet de l'image api depuis un cache vide demande environ 15 Go de cache BuildKit plus
+        # l'image (6 à 7 Go, exportée puis décompressée), pendant que l'ancienne image reste utilisée : 25 Go.
+        env:
+          MIN_FREE_GB: 25
         run: |
           docker system df
           root=$(docker info --format '{{.DockerRootDir}}')
           free_gb=$(df -BG --output=avail "$root" | tail -1 | tr -dc '0-9')
-          echo "Espace libre sur $root : ${free_gb} Go"
-          if [ "$free_gb" -lt 15 ]; then
-            echo "::warning::Moins de 15 Go libres : purge du cache de build Docker"
+          echo "Espace libre sur $root : ${free_gb} Go (minimum ${MIN_FREE_GB} Go)"
+          if [ "$free_gb" -lt "$MIN_FREE_GB" ]; then
+            echo "::warning::Moins de ${MIN_FREE_GB} Go libres : purge du cache de build et des images inutilisées"
             docker builder prune -af
             docker image prune -f
             free_gb=$(df -BG --output=avail "$root" | tail -1 | tr -dc '0-9')
             echo "Après purge : ${free_gb} Go"
-            [ "$free_gb" -ge 15 ] || { echo "::error::Espace disque insuffisant (${free_gb} Go libres)"; exit 1; }
+            [ "$free_gb" -ge "$MIN_FREE_GB" ] || { echo "::error::Espace disque insuffisant : ${free_gb} Go libres, ${MIN_FREE_GB} Go nécessaires. Agrandir le disque de la VM."; exit 1; }
           fi
 
       - name: Construire et démarrer
@@ -97,10 +101,13 @@ jobs:
           fi
 
       - name: Nettoyer les anciennes images et le cache de build
-        # image prune ne touche pas au cache BuildKit, qui grossit à chaque build ; on garde une semaine de cache.
+        # image prune ne touche pas au cache BuildKit, qui grossit à chaque build. Garder une semaine de cache
+        # (--filter until=168h) l'a fait monter à 15 Go et a rempli le disque de 50 Go pendant un déploiement :
+        # on le vide entièrement. Le build suivant est plus long (torch retéléchargé), mais part d'un disque propre.
         # Jamais de prune des volumes : weights et hf-cache contiennent les poids de prod.
         if: always()
         run: |
           docker image prune -f
-          docker builder prune -f --filter until=168h
+          docker builder prune -af
           docker system df
+          df -h "$(docker info --format '{{.DockerRootDir}}')"
