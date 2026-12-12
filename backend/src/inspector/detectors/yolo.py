@@ -149,11 +149,15 @@ def _to_numpy(t) -> np.ndarray:
 class YoloDetector(CategoryDetector):
     """!YOLO11n entraîné par catégorie sur les images défectueuses de val (Ultralytics, AGPL-3.0)."""
 
+    ## Nom dans le registre et dossier des poids.
     name = "yolo11n"
+    ## Famille d'approche affichée dans l'UI.
     family = "Détection supervisée"
+    ## Entraîné sur les images défectueuses de val (boîtes tirées des masques).
     needs_defect_images = True
 
     def __init__(self) -> None:
+        """!Crée le détecteur sans importer ultralytics (import fait par `_setup()`)."""
         super().__init__()
         ## Classe `ultralytics.YOLO`, importée par `_setup()`.
         self._yolo_cls = None

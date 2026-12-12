@@ -31,6 +31,10 @@ class WeightsMissingError(LookupError):
     """!Poids absents pour un modèle et une catégorie (message destiné à l'utilisateur)."""
 
     def __init__(self, model: str, category: str) -> None:
+        """!
+        @param model nom du modèle.
+        @param category catégorie MVTec demandée.
+        """
         super().__init__(f"Poids absents pour {model}/{category} : lance make train")
         ## Nom du modèle.
         self.model = model
@@ -86,6 +90,8 @@ def write_meta(model: str, category: str, *, library: str, library_version: str 
                extra: dict[str, Any] | None = None) -> Path:
     """!Écrit meta.json, à appeler une fois tous les fichiers de poids en place.
 
+    @param model nom du modèle.
+    @param category catégorie MVTec.
     @param library bibliothèque d'entraînement (anomalib, ultralytics, transformers).
     @param library_version version installée, None si inconnue.
     @param threshold seuil de décision calibré sur val, dans l'espace du score [0, 1].

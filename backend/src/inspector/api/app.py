@@ -33,6 +33,7 @@ from inspector.pipeline import graph as g
 
 log = logging.getLogger("inspector")
 
+## Sérialise les inférences : un seul GPU, un modèle chargé à la fois.
 _gpu_lock = threading.Lock()
 
 ## Ressources absentes signalées à l'utilisateur par un 404 : modèle inconnu, poids non entraînés, catégorie
@@ -42,6 +43,7 @@ _MISSING = (g.UnknownModelError, weights.WeightsMissingError, splits.SplitMissin
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
+    """!Au démarrage, configure les journaux et remplit le registre des détecteurs (`bootstrap.setup`)."""
     logging.basicConfig(level=logging.INFO)
     bootstrap.setup()
     log.info("Modèles disponibles : %s", available())
@@ -53,6 +55,11 @@ app = FastAPI(title="Defect Inspector API", version="1", lifespan=_lifespan)
 
 
 def _read_image(data: bytes) -> np.ndarray:
+    """!Décode une image envoyée par le client.
+    @param data contenu brut du fichier (PNG, JPEG...).
+    @return image HxWx3 uint8 RGB contiguë.
+    @throws HTTPException 422 si le contenu n'est pas une image lisible.
+    """
     try:
         img = Image.open(io.BytesIO(data)).convert("RGB")
     except (UnidentifiedImageError, OSError) as exc:
@@ -61,6 +68,7 @@ def _read_image(data: bytes) -> np.ndarray:
 
 
 def _first_line(exc: Exception) -> str:
+    """!@return la première ligne du message de `exc` (ou le nom de sa classe), pour un `detail` HTTP court."""
     text = str(exc).strip()
     return text.splitlines()[0] if text else type(exc).__name__
 
