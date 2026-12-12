@@ -1,4 +1,4 @@
-# Vérifie (ci.yml) puis déploie en prod sur le homelab à chaque push sur main
+# Vérifie (ci.yml : tests, lint, image ui ; la documentation n'y bloque pas) puis déploie en prod sur le homelab à chaque push sur main
 # qui touche autre chose que la documentation (publiée par docs.yml).
 # Prérequis (une fois) :
 #   - un runner auto-hébergé Linux enregistré sur le dépôt, avec Docker (compose v2), make
@@ -31,6 +31,9 @@ concurrency:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      # Un avertissement Doxygen ne doit jamais empêcher la mise en prod.
+      docs-non-bloquante: true
 
   deploy:
     needs: ci

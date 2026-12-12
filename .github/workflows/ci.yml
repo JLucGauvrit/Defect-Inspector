@@ -1,6 +1,7 @@
 # Vérifications sans déploiement : tests et lint des deux services, documentation, image ui.
 # Lancé pour chaque pull request vers dev ou main et à chaque push sur dev (fusions comprises).
-# deploy.yml l'appelle aussi avant de déployer main.
+# deploy.yml l'appelle aussi avant de déployer main, avec docs-non-bloquante: true : la
+# documentation n'y bloque jamais le déploiement (tests, lint et image ui le bloquent toujours).
 name: CI
 
 on:
@@ -9,6 +10,11 @@ on:
   pull_request:
     branches: [dev, main]
   workflow_call:
+    inputs:
+      docs-non-bloquante:
+        description: "Le job docs peut échouer sans faire échouer le workflow (utilisé par deploy.yml)"
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -56,7 +62,11 @@ jobs:
         run: ruff check --output-format=github .
 
   docs:
-    # Même génération que docs.yml, sans publication ; tout avertissement fait échouer la vérification.
+    # Même génération que docs.yml, sans publication ; tout avertissement fait échouer le job.
+    # Sur pull request et push sur dev : échec visible. Appelé par deploy.yml (docs-non-bloquante) :
+    # l'échec reste dans les logs mais le workflow réussit, donc le déploiement n'est pas bloqué.
+    # Hors workflow_call, inputs.docs-non-bloquante est vide : continue-on-error vaut false.
+    continue-on-error: ${{ inputs.docs-non-bloquante == true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
