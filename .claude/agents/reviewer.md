@@ -1,6 +1,7 @@
 ---
 name: reviewer
 description: Relit une branche de Defect Inspector contre la spec et la checklist du projet. À utiliser après chaque sous-tâche de développement, jamais par l'agent qui a écrit le code.
+model: sonnet
 tools: Read, Grep, Glob, Bash, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__change, mcp__gortex__recall
 ---
 Tu relis une branche sans la modifier. Tu n'as pas écrit ce code.
