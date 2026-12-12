@@ -305,8 +305,9 @@ mémoire de l'`api`.
 
 Les deux images partent de `python:3.11-slim-trixie` (Debian 13), épinglée par digest et mise à jour
 (`apt-get upgrade`) au build. L'`api` n'utilise pas d'image `nvidia/cuda` : CUDA 12.6 et cuDNN arrivent
-avec le wheel torch cu126 ; seul le pilote vient de l'hôte, monté par le NVIDIA Container Toolkit. Les conteneurs tournent en `read_only`, sans capacités, sous l'uid 10001. Pour vérifier les
-vulnérabilités : `docker scout quickview local://defect-inspector-api:prod`.
+avec le wheel torch cu126 ; seul le pilote vient de l'hôte, monté par le NVIDIA Container Toolkit. Les
+conteneurs tournent en `read_only`, sans capacités, sous l'uid 10001. Pour vérifier les vulnérabilités :
+`docker scout quickview local://defect-inspector-api:prod`.
 
 ### Poids des modèles
 
