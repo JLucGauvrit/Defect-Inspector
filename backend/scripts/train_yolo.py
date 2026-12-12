@@ -278,7 +278,7 @@ def train(category: str, batch_size: int) -> Path:
     weights.write_meta(
         MODEL, category, library="ultralytics", library_version=ultralytics.__version__,
         threshold=threshold,
-        val_metrics={"f1": f1, "auroc": auroc(scores, labels),
+        val_metrics={"f1": f1, "auroc_image": auroc(scores, labels),
                      "map50": _metric(yolo_metrics, "metrics/mAP50(B)"),
                      "map50_95": _metric(yolo_metrics, "metrics/mAP50-95(B)")},
         extra={"image_size": IMAGE_SIZE, "base_model": BASE_MODEL, "epochs": EPOCHS,

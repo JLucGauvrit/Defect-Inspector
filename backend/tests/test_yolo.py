@@ -238,6 +238,7 @@ def test_train_with_fake_ultralytics(widget, train_yolo, fake_ultralytics, tmp_p
     assert meta["calibration_set"]["biased"] is True
     assert meta["val_metrics"]["map50"] == 0.5 and meta["val_metrics"]["map50_95"] is None
     assert meta["val_metrics"]["f1"] is not None and meta["image_size"] == 640
+    assert set(meta["val_metrics"]) == {"f1", "auroc_image", "map50", "map50_95"}
 
 
 def test_predict_with_fake_ultralytics(widget, fake_ultralytics):
