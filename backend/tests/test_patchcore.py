@@ -18,12 +18,15 @@ from inspector import weights
 from inspector.data import splits
 from inspector.detectors import patchcore
 
+# Dossier backend/ (pour importer scripts/train_patchcore.py).
 BACKEND = Path(__file__).resolve().parents[1]
+# Bibliothèques lourdes qui ne doivent pas être importées par un simple import du détecteur.
 HEAVY = {"torch", "torchvision", "anomalib", "timm", "lightning"}
 
 
 @pytest.fixture
 def trainer(monkeypatch):
+    """Module scripts/train_patchcore.py, importé depuis le dossier des scripts."""
     monkeypatch.syspath_prepend(str(BACKEND / "scripts"))
     import train_patchcore
 
@@ -31,15 +34,18 @@ def trainer(monkeypatch):
 
 
 def _png(path: Path, arr: np.ndarray) -> None:
+    """Écrit `arr` en PNG à `path`, dossiers parents compris."""
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(arr).save(path)
 
 
 def _good(rng) -> np.ndarray:
+    """Image saine 32x32 : gris uniforme légèrement bruité."""
     return np.clip(128 + rng.normal(0, 3, (32, 32, 3)), 0, 255).astype(np.uint8)
 
 
 def _defect(rng, side: int = 12) -> np.ndarray:
+    """Image saine avec un carré blanc de côté `side` (le défaut)."""
     a = _good(rng)
     a[8:8 + side, 10:10 + side] = 255
     return a
@@ -84,18 +90,21 @@ def fake_model(monkeypatch):
         """Patchs : grille 4x4 de moyennes RVB ; distance au plus proche voisin de la banque."""
 
         def __init__(self):
+            """Banque de mémoire vide, comme un modèle neuf."""
             super().__init__()
             self.conv = torch.nn.Conv2d(3, 3, 1)  # un paramètre, comme l'extracteur réel
             self.register_buffer("memory_bank", torch.empty(0))
             self.embedding_store = []
 
         def _load_from_state_dict(self, state_dict, prefix, *args):  # comme DynamicBufferMixin
+            """Redimensionne la banque avant de charger le state_dict."""
             key = prefix + "memory_bank"
             if key in state_dict:
                 self.memory_bank.resize_(state_dict[key].shape)
             super()._load_from_state_dict(state_dict, prefix, *args)
 
         def forward(self, x):
+            """Entraînement : stocke les patchs ; évaluation : score image et carte d'anomalie."""
             f = F.adaptive_avg_pool2d(x, 4)
             b = f.shape[0]
             emb = f.permute(0, 2, 3, 1).reshape(-1, 3)
@@ -108,6 +117,7 @@ def fake_model(monkeypatch):
     calls = []
 
     def build(pre_trained, **kwargs):
+        """Note `pre_trained` et rend un modèle factice neuf."""
         calls.append(pre_trained)
         return FakePatchcore()
 
@@ -118,6 +128,7 @@ def fake_model(monkeypatch):
 # Sans torch
 
 def test_import_is_light():
+    """Importer le détecteur et le script d'entraînement ne charge ni torch, ni anomalib, ni timm."""
     code = ("import sys, inspector.detectors.patchcore, train_patchcore; "
             f"heavy = sorted({{m.split('.')[0] for m in sys.modules}} & {HEAVY!r}); "
             "assert not heavy, heavy")
@@ -127,11 +138,13 @@ def test_import_is_light():
 
 
 def test_detector_attributes():
+    """Nom, famille et besoin d'images défectueuses du détecteur PatchCore."""
     d = patchcore.PatchCoreDetector()
     assert (d.name, d.family, d.needs_defect_images) == ("patchcore", "Banque de mémoire", False)
 
 
 def test_preprocess():
+    """preprocess redimensionne, normalise (ImageNet), accepte les niveaux de gris et refuse 4 canaux."""
     x = patchcore.preprocess(np.full((40, 50, 3), 255, np.uint8), 16)
     assert x.shape == (3, 16, 16) and x.dtype == np.float32
     np.testing.assert_allclose(x[:, 0, 0], (1 - patchcore.MEAN) / patchcore.STD, rtol=1e-5)
@@ -141,11 +154,13 @@ def test_preprocess():
 
 
 def test_normalize():
+    """normalize ramène linéairement [min, max] à [0, 1] en bornant, y compris si min == max."""
     np.testing.assert_allclose(patchcore.normalize([0.0, 1.0, 2.0, 5.0], 1.0, 3.0), [0, 0, 0.5, 1])
     assert patchcore.normalize(2.0, 1.0, 1.0) == 1.0 and patchcore.normalize(0.5, 1.0, 1.0) == 0.0
 
 
 def test_auroc(trainer):
+    """AUROC : cas parfait, inversé, ex aequo, intermédiaire, et None sans les deux classes."""
     assert trainer.auroc([0.1, 0.2, 0.8, 0.9], [0, 0, 1, 1]) == 1.0
     assert trainer.auroc([0.9, 0.8, 0.2, 0.1], [0, 0, 1, 1]) == 0.0
     assert trainer.auroc([0.5, 0.5, 0.5, 0.5], [0, 1, 0, 1]) == 0.5
@@ -154,6 +169,7 @@ def test_auroc(trainer):
 
 
 def test_coreset_ratio_env(trainer, monkeypatch):
+    """Proportion du coreset : 0,1 par défaut, lue dans l'environnement, refusée si nulle."""
     monkeypatch.delenv(trainer.CORESET_ENV, raising=False)
     assert trainer.coreset_ratio() == 0.1
     monkeypatch.setenv(trainer.CORESET_ENV, "0.02")
@@ -164,6 +180,7 @@ def test_coreset_ratio_env(trainer, monkeypatch):
 
 
 def test_train_refuses_holdout(trainer, widget, monkeypatch):
+    """Une image du holdout parmi les images d'entraînement arrête tout avant de construire le modèle."""
     leak = widget / "test" / "crack" / "002.png"
     monkeypatch.setattr(splits, "train_images", lambda cat: [widget / "train" / "good" / "000.png", leak])
     monkeypatch.setattr(patchcore, "build_model", lambda **kw: pytest.fail("modèle construit malgré la fuite"))
@@ -175,6 +192,7 @@ def test_train_refuses_holdout(trainer, widget, monkeypatch):
 # Avec torch (modèle factice)
 
 def test_coreset_indices(trainer):
+    """Le coreset glouton choisit un patch par groupe éloigné, et tous les patchs à la proportion 1."""
     torch = pytest.importorskip("torch")
     g = torch.Generator().manual_seed(1)
     centers = torch.eye(3, 200) * 100  # 3 groupes très éloignés, dimension > PROJECTION_DIM
@@ -186,6 +204,7 @@ def test_coreset_indices(trainer):
 
 
 def test_train_and_reload(trainer, widget, fake_model, monkeypatch):
+    """Entraînement sans holdout, poids et meta.json complets, puis rechargement et prédiction par le détecteur."""
     seen = []
     real_load = patchcore.load_image
     monkeypatch.setattr(patchcore, "load_image", lambda p: seen.append(Path(p).resolve()) or real_load(p))

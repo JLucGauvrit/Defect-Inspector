@@ -1,3 +1,4 @@
+"""Tests des routes de l'API (TestClient FastAPI) avec les détecteurs factices."""
 import base64
 import io
 import json
@@ -19,12 +20,14 @@ from test_core import chain  # noqa: E402
 
 @pytest.fixture(scope="module")
 def client():
+    """Client de test de l'API, registre vidé avant le démarrage (le lifespan réenregistre les factices)."""
     registry._FACTORIES.clear()  # le démarrage de l'API réenregistre les factices
     with TestClient(app) as c:
         yield c
 
 
 def png(shape=(48, 64, 3)) -> bytes:
+    """Image aléatoire reproductible, encodée en PNG, à envoyer à l'API."""
     img = np.random.default_rng(1).integers(0, 255, shape, dtype=np.uint8)
     buf = io.BytesIO()
     Image.fromarray(img).save(buf, format="PNG")
@@ -32,17 +35,20 @@ def png(shape=(48, 64, 3)) -> bytes:
 
 
 def test_health(client):
+    """/health répond 200 et compte les quatre détecteurs factices."""
     r = client.get("/health")
     assert r.status_code == 200 and r.json()["models"] == 4
 
 
 def test_models(client):
+    """/models suit l'ordre du registre et expose nom, famille et besoin d'images défectueuses."""
     models = client.get("/models").json()
     assert [m["name"] for m in models][:1] == ["fake-statistique"]
     assert {"name", "family", "needs_defect_images"} <= set(models[0])
 
 
 def test_infer_returns_decodable_heatmap(client):
+    """/infer renvoie un score dans [0, 1] et une heatmap PNG en niveaux de gris décodable."""
     r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
                     data={"model": "fake-statistique", "category": "bottle"})
     assert r.status_code == 200, r.text
@@ -53,6 +59,7 @@ def test_infer_returns_decodable_heatmap(client):
 
 
 def test_infer_boxes_in_image_pixels(client):
+    """Un détecteur à boîtes ne renvoie pas de heatmap, et chaque boîte a cinq valeurs."""
     r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
                     data={"model": "fake-detection", "category": "bottle"})
     body = r.json()
@@ -61,18 +68,21 @@ def test_infer_boxes_in_image_pixels(client):
 
 
 def test_infer_unknown_model(client):
+    """Modèle inconnu : 404 dont le message cite le nom demandé."""
     r = client.post("/infer", files={"image": ("x.png", png(), "image/png")},
                     data={"model": "absent", "category": "bottle"})
     assert r.status_code == 404 and "absent" in r.json()["detail"]
 
 
 def test_infer_unreadable_image(client):
+    """Fichier qui n'est pas une image : 422 « Image illisible. »"""
     r = client.post("/infer", files={"image": ("x.png", b"pas une image", "image/png")},
                     data={"model": "fake-statistique", "category": "bottle"})
     assert r.status_code == 422 and r.json()["detail"] == "Image illisible."
 
 
 def test_pipeline_run(client):
+    """Détecteur KO puis classifieur : deux étapes, et le résultat final vient du classifieur."""
     graph = chain("fake-statistique", 0.0, "fake-detection")  # seuil 0 : toujours KO
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
                     data={"category": "bottle", "graph": json.dumps(graph)})
@@ -83,6 +93,7 @@ def test_pipeline_run(client):
 
 
 def test_pipeline_invalid_graph(client):
+    """Graphe avec un cycle : 422 avec « cycle » dans le message."""
     graph = chain("fake-statistique", 0.5)
     graph["edges"].append({"source": "out", "target": "in"})
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
@@ -91,12 +102,14 @@ def test_pipeline_invalid_graph(client):
 
 
 def test_pipeline_unknown_model(client):
+    """Graphe qui cite un modèle inconnu : 404."""
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
                     data={"category": "bottle", "graph": json.dumps(chain("absent", 0.5))})
     assert r.status_code == 404
 
 
 def test_benchmark_missing(client, monkeypatch, tmp_path):
+    """/benchmark sans fichier : aucune ligne et un message « introuvable »."""
     monkeypatch.setenv("INSPECTOR_BENCHMARK_PATH", str(tmp_path / "absent.json"))
     body = client.get("/benchmark").json()
     assert body["rows"] == [] and "introuvable" in body["message"]
@@ -111,6 +124,7 @@ def test_health_503_without_models(client, monkeypatch):
 
 
 def test_health_ok_with_fakes_even_without_weights(client):
+    """Avec les factices, /health répond 200 même sans aucun poids."""
     assert client.get("/health").status_code == 200
 
 
@@ -120,6 +134,7 @@ def test_categories_fake_lists_all_splits(client):
 
 
 def test_categories_need_weights(client, monkeypatch, tmp_path):
+    """/categories ne garde que les catégories découpées où un modèle a des poids, sauf modèle sans poids."""
     from inspector import weights
 
     monkeypatch.setenv("INSPECTOR_WEIGHTS_DIR", str(tmp_path))
@@ -133,6 +148,7 @@ def test_categories_need_weights(client, monkeypatch, tmp_path):
 
 
 def test_infer_missing_weights_is_clear(client, monkeypatch, tmp_path):
+    """Poids absents : 404 avec un message qui indique de lancer make train."""
     from inspector.detectors.base import CategoryDetector
 
     class NoWeights(CategoryDetector):
@@ -166,6 +182,7 @@ def test_infer_detector_bug_is_500_not_404(client, monkeypatch):
 
 
 def test_infer_unknown_category_is_404(client, monkeypatch):
+    """Catégorie sans découpage : 404 avec un message qui indique de lancer make data."""
     from inspector.detectors.base import CategoryDetector
 
     monkeypatch.setitem(registry._FACTORIES, "clipstral", type("C", (CategoryDetector,), {"name": "clipstral"}))
@@ -180,16 +197,18 @@ class _KeyErrorDetector:
     name, family, needs_defect_images = "buggy", "Test", False
 
     def load(self):
-        pass
+        """Rien à charger."""
 
     def unload(self):
-        pass
+        """Rien à libérer."""
 
     def predict(self, image, category):
+        """Lève toujours KeyError."""
         return {}["absent"]
 
 
 def test_pipeline_detector_keyerror_is_500(client, monkeypatch):
+    """Un KeyError interne au détecteur donne un 500, pas un 404 « ressource absente »."""
     monkeypatch.setitem(registry._FACTORIES, "buggy", _KeyErrorDetector)
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
                     data={"category": "bottle", "graph": json.dumps(chain("buggy", 0.5))})
@@ -197,6 +216,7 @@ def test_pipeline_detector_keyerror_is_500(client, monkeypatch):
 
 
 def test_pipeline_unknown_classifier_checked_before_inference(client, monkeypatch):
+    """Un classifieur inconnu est refusé (404) avant qu'aucun détecteur ne tourne."""
     monkeypatch.setitem(registry._FACTORIES, "buggy", _KeyErrorDetector)  # ne doit jamais tourner
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
                     data={"category": "bottle", "graph": json.dumps(chain("buggy", 0.0, "absent"))})
@@ -217,6 +237,7 @@ def test_pipeline_unknown_classifier_checked_before_inference(client, monkeypatc
                               "params": {"model": "fake-statistique", "threshold": True}}], "edges": []},
 ])
 def test_pipeline_malformed_graph_is_422(client, graph):
+    """Graphe mal formé (types inattendus, champs manquants) : 422, jamais 500."""
     r = client.post("/pipeline/run", files={"image": ("x.png", png(), "image/png")},
                     data={"category": "bottle", "graph": json.dumps(graph)})
     assert r.status_code == 422

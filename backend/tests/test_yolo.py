@@ -17,6 +17,7 @@ from inspector import weights
 from inspector.data import splits
 from inspector.detectors import yolo
 
+## Dossier backend/ (pour importer scripts/train_yolo.py).
 BACKEND = Path(__file__).resolve().parents[1]
 
 ## Types de défaut de la catégorie factice : nombre d'images en val, puis en holdout.
@@ -26,6 +27,7 @@ HOLDOUT = {"crack": 1, "hole": 1, "good": 1}
 
 @pytest.fixture
 def train_yolo(monkeypatch):
+    """Module scripts/train_yolo.py, importé depuis le dossier des scripts."""
     monkeypatch.syspath_prepend(str(BACKEND / "scripts"))
     return importlib.import_module("train_yolo")
 
@@ -72,9 +74,11 @@ class FakeYOLO:
     trained: list[dict] = []
 
     def __init__(self, path, task=None):
+        """Garde le chemin des poids (jamais lu)."""
         self.path = path
 
     def predict(self, image, **kw):
+        """Note l'appel ; aucune boîte pour une image noire, sinon deux boîtes."""
         FakeYOLO.seen.append((image.shape, float(image.mean()), kw))
         FakeYOLO.last = (image, kw)
         s = float(image.mean()) / 255
@@ -86,6 +90,7 @@ class FakeYOLO:
         return [SimpleNamespace(boxes=SimpleNamespace(xyxy=xyxy, conf=conf))]
 
     def train(self, **kw):
+        """Note les réglages, écrit un faux best.pt et des métriques (mAP50 seule)."""
         FakeYOLO.trained.append(kw)
         best = Path(kw["project"]) / kw["name"] / "weights" / "best.pt"
         best.parent.mkdir(parents=True)
@@ -95,6 +100,7 @@ class FakeYOLO:
 
 @pytest.fixture
 def fake_ultralytics(monkeypatch):
+    """Module `ultralytics` factice (classe `FakeYOLO`, réglages modifiables), historique remis à zéro."""
     mod = types.ModuleType("ultralytics")
     mod.YOLO, mod.__version__ = FakeYOLO, "0.0-test"
     mod.settings = {"sync": False}
@@ -106,6 +112,7 @@ def fake_ultralytics(monkeypatch):
 # import léger
 
 def test_import_does_not_load_ultralytics():
+    """Importer le détecteur et le script d'entraînement ne charge ni ultralytics ni torch."""
     code = ("import sys, inspector.detectors.yolo, train_yolo; "
             "heavy = [m for m in ('ultralytics', 'torch') if m in sys.modules]; "
             "assert not heavy, heavy")
@@ -117,6 +124,7 @@ def test_import_does_not_load_ultralytics():
 # masque -> boîtes
 
 def test_mask_to_boxes_two_components_tiny_filtered():
+    """Une boîte par composante connexe ; les trop petites sont écartées (sauf min_area=1)."""
     mask = np.zeros((60, 80), np.uint8)
     mask[10:20, 5:25] = 255        # 200 px
     mask[30:50, 40:52] = 1         # 240 px
@@ -127,6 +135,7 @@ def test_mask_to_boxes_two_components_tiny_filtered():
 
 
 def test_mask_to_boxes_shapes_and_diagonals():
+    """8-connexité (diagonale, formes en L et en U), masque RVB accepté, masque 1D refusé."""
     mask = np.zeros((20, 20), bool)
     for i in range(10):            # diagonale : une seule composante en 8-connexité
         mask[i, i] = True
@@ -143,6 +152,7 @@ def test_mask_to_boxes_shapes_and_diagonals():
 
 
 def test_mask_to_boxes_order_and_keep_largest():
+    """Boîtes triées par (y1, x1) ; keep_largest garde la plus grande composante même trop petite."""
     mask = np.zeros((30, 30), bool)
     mask[20:22, 0:2] = True        # 4 px, plus bas mais plus à gauche
     mask[0:3, 20:23] = True        # 9 px, en haut à droite
@@ -153,12 +163,14 @@ def test_mask_to_boxes_order_and_keep_largest():
 
 
 def test_yolo_label_lines():
+    """Ligne d'étiquette YOLO : classe puis centre et taille normalisés par la taille de l'image."""
     assert yolo.yolo_label_lines([(0, 0, 50, 20)], 2, 100, 40) == ["2 0.250000 0.250000 0.500000 0.500000"]
 
 
 # jeu YOLO
 
 def test_dataset_has_no_holdout_image(widget, train_yolo):
+    """Le jeu YOLO n'utilise que les images défectueuses de val, sans holdout, et se reconstruit à l'identique."""
     ds = train_yolo.build_dataset("widget")
     assert ds.root == splits.data_dir() / "yolo" / "widget" and ds.classes == ["crack", "hole"]
     assert [it.defect for it in ds.val] == ["crack", "hole"]        # 20 % par type, au moins un
@@ -183,6 +195,7 @@ def test_dataset_has_no_holdout_image(widget, train_yolo):
 
 
 def test_dataset_refuses_holdout_leak(widget, train_yolo):
+    """Un découpage corrompu qui met une image du holdout dans val est refusé."""
     p = splits.splits_dir() / "widget.json"
     split = json.loads(p.read_text())
     split["val"]["crack"].append(split["holdout"]["crack"][0])       # découpage corrompu
@@ -192,6 +205,7 @@ def test_dataset_refuses_holdout_leak(widget, train_yolo):
 
 
 def test_dataset_keeps_largest_tiny_component(widget, train_yolo, caplog):
+    """Un masque dont toutes les composantes sont trop petites garde la plus grande, avec un avertissement."""
     mask = np.zeros((32, 32), np.uint8)
     mask[2:4, 2:4] = 255                                             # 4 px < MIN_COMPONENT_AREA
     for p in (splits.category_root("widget") / "ground_truth").rglob("*_mask.png"):
@@ -205,6 +219,7 @@ def test_dataset_keeps_largest_tiny_component(widget, train_yolo, caplog):
 
 
 def test_auroc(train_yolo):
+    """AUROC : cas intermédiaire, ex aequo, et None avec une seule classe."""
     assert train_yolo.auroc([0.1, 0.4, 0.35, 0.8], [0, 0, 1, 1]) == 0.75
     assert train_yolo.auroc([0.5, 0.5], [0, 1]) == 0.5
     assert train_yolo.auroc([0.5], [1]) is None
@@ -213,6 +228,7 @@ def test_auroc(train_yolo):
 # entraînement et inférence avec un faux Ultralytics
 
 def test_train_with_fake_ultralytics(widget, train_yolo, fake_ultralytics, tmp_path):
+    """Entraînement : sorties Ultralytics hors du dossier courant, calibration sans holdout, meta.json complet."""
     out = train_yolo.train("widget", batch_size=2)
     assert out == weights.model_dir("yolo11n", "widget") and (out / "best.pt").read_bytes() == b"poids"
     assert not list(out.glob("*.part"))
@@ -242,6 +258,7 @@ def test_train_with_fake_ultralytics(widget, train_yolo, fake_ultralytics, tmp_p
 
 
 def test_predict_with_fake_ultralytics(widget, fake_ultralytics):
+    """Image envoyée en BGR à la taille de meta.json ; score = meilleure confiance ; boîtes sous le seuil écartées."""
     d = weights.model_dir("yolo11n", "widget")
     d.mkdir(parents=True)
     (d / "best.pt").write_bytes(b"poids")
@@ -263,6 +280,7 @@ def test_predict_with_fake_ultralytics(widget, fake_ultralytics):
 
 
 def test_warmup_happens_at_load_not_in_timed_infer(widget, fake_ultralytics, monkeypatch):
+    """Le préchauffage a lieu au chargement des poids, une seule fois, hors de la latence mesurée."""
     d = weights.model_dir("yolo11n", "widget")
     d.mkdir(parents=True)
     (d / "best.pt").write_bytes(b"poids")
@@ -286,6 +304,7 @@ def test_warmup_happens_at_load_not_in_timed_infer(widget, fake_ultralytics, mon
 # vrai Ultralytics (image dev), sans téléchargement
 
 def test_telemetry_disabled_after_load(tmp_path):
+    """Après load(), la télémétrie d'Ultralytics est coupée et ce réglage est écrit sous YOLO_CONFIG_DIR."""
     if importlib.util.find_spec("ultralytics") is None:             # sans l'importer ici (mémoire)
         pytest.skip("ultralytics absent")
     code = ("from inspector.detectors import yolo; d = yolo.YoloDetector(); d.load(); "
@@ -299,6 +318,7 @@ def test_telemetry_disabled_after_load(tmp_path):
     assert json.loads(settings.read_text())["sync"] is False
 
 def test_real_ultralytics_smoke(widget, tmp_path):
+    """Vrai Ultralytics, poids aléatoires : prédiction de bout en bout sans téléchargement."""
     ul = pytest.importorskip("ultralytics")
     model = ul.YOLO("yolo11n.yaml")                                  # architecture seule, poids aléatoires
     d = weights.model_dir("yolo11n", "widget")

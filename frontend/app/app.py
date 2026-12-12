@@ -15,6 +15,11 @@ logging.basicConfig(level=logging.INFO)
 
 
 def build_demo() -> gr.Blocks:
+    """!Construit l'interface : en-tête, puis les onglets Inspection, Comparaison, Benchmark et Pipeline.
+
+    La file d'attente traite une requête à la fois : l'API n'a qu'un GPU.
+    @return l'application Gradio, prête à être lancée.
+    """
     with gr.Blocks(title="Defect Inspector") as demo:
         gr.Markdown(
             "# Defect Inspector\n"
@@ -36,6 +41,7 @@ def build_demo() -> gr.Blocks:
 ## Pied de page sans le lien « Utiliser via API » : aucun endpoint n'est public.
 FOOTER_LINKS = ["gradio", "settings"]
 
+## Application construite à l'import, servie par `demo.launch` ou rechargée par `dev.py`.
 demo = build_demo()
 
 if __name__ == "__main__":

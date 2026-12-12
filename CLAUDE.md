@@ -58,10 +58,14 @@ Générée par Doxygen depuis `backend/src/inspector/` et `frontend/app/`, page 
 - En local : `doxygen Doxyfile`, puis ouvrir `docs/html/index.html` (`docs/html/` est ignoré par git). Graphviz (`dot`)
   est nécessaire pour les diagrammes de classes.
 - CI : `.github/workflows/docs.yml` génère et déploie sur GitHub Pages à chaque push sur `main` touchant `backend/src/`,
-  `frontend/app/`, `docs/`, `Doxyfile` ou le workflow ; lancement manuel possible. Les avertissements Doxygen apparaissent
+  `frontend/app/`, `docs/`, `Doxyfile` ou le workflow ; lancement manuel possible, depuis `main` seulement (job
+  sauté sur une autre branche). Les avertissements Doxygen apparaissent
   en annotation `::warning::` sans faire échouer le job. Le dépôt doit avoir Settings > Pages > Source = "GitHub Actions".
 - `HIDE_UNDOC_MEMBERS = YES` : une fonction, classe ou module sans docstring n'apparaît pas. Documenter tout nouvel
   élément public et vérifier les avertissements du workflow.
 - Style : une docstring `"""..."""` simple est affichée telle quelle. Pour une doc formatée, commencer par `"""!` et
   utiliser `@param`, `@return`, `@throws`. Documenter les attributs avec un commentaire `##` sur la ligne au-dessus.
+  Dès qu'un `@param` est présent, documenter tous les paramètres (sinon avertissement).
+- Un `<cat>` ou `<modèle>` hors code est pris pour une balise HTML : avertissement, et le mot disparaît du rendu.
+  L'écrire entre backticks, ou dans un bloc ```` ``` ```` pour une arborescence (un bloc indenté ne suffit pas).
 - En ajoutant un module ou en changeant l'architecture, mettre à jour `docs/mainpage.md` en même temps que ce fichier.
