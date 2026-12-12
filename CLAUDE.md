@@ -17,7 +17,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Architecture
 
-- Deux services. `api` (`backend/`) : FastAPI, CUDA 12.6 + torch 2.14.1+cu126 via uv, GPU. `ui` (`frontend/`) : Gradio sur python:3.11-slim, sans torch ni GPU.
+- Deux services, même base `python:3.11-slim-trixie` (Debian 13) épinglée par digest (`ARG BASE_IMAGE` des deux Dockerfile). `api` (`backend/`) : FastAPI, torch 2.14.1+cu126 via uv, GPU ; CUDA 12.6 et cuDNN viennent des wheels `nvidia-*-cu12` installés avec torch, pas d'image `nvidia/cuda`. `ui` (`frontend/`) : Gradio, sans torch ni GPU.
 - `backend/src/inspector/core/` : `Result`, registre (`get`, `available`, `register`), détecteurs factices (`fake.py`). Contrat figé : ne pas modifier.
 - `backend/src/inspector/detectors/` : détecteurs réels. `__init__.py` (`SPECS`, `register_available`, appelé par `bootstrap`) n'enregistre un détecteur que si son module existe et qu'il a des poids pour au moins une catégorie (sauf `weights.WEIGHTS_OPTIONAL`, Clipstral). `base.py` : `CategoryDetector`, poids chargés par catégorie au premier `predict` (`load()` ne connaît pas la catégorie), latence autour de `_infer` seul, `unload()` vide le cache CUDA. Imports lourds (anomalib, ultralytics, transformers) uniquement dans `load()`/`_setup()`.
 - `backend/src/inspector/weights.py` : `$INSPECTOR_WEIGHTS_DIR/<modèle>/<cat>/` + `meta.json` écrit en dernier (version de la lib, date, seuil calibré, métriques val). Poids absents : `WeightsMissingError` (`LookupError`, 404 côté API).
@@ -44,6 +44,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Dépendances ML dans `backend/requirements-ml.txt`, installées par le Dockerfile après torch avec torch/torchvision en contrainte ; jamais d'extra `anomalib[cu126]` (il remplacerait le wheel). La CI ne les installe pas : tests concernés avec `pytest.importorskip`.
 - Volumes `weights` et `hf-cache` : même nom (`defect-inspector_weights`, `defect-inspector_hf-cache`) en dev et en prod, pour que l'api de prod lise les poids entraînés par le service `train` ; celui-ci rend les fichiers à l'uid 10001 (utilisateur de prod) en sortie. `HF_HOME`, `TORCH_HOME` (`/data/hf/torch`) et `INSPECTOR_WEIGHTS_DIR` sont fixés dans l'étage `base` du Dockerfile (prod en `read_only`). L'image de prod copie `configs/` (découpages lus par `/categories`).
 - `train` monte `./backend/results` : `benchmark.json` écrit par l'évaluation est à commiter (la prod le copie dans l'image).
+- Bases Docker : digest à rafraîchir (`docker scout recommendations`, `docker buildx imagetools inspect python:3.11-slim-trixie`) ; `apt-get upgrade` au build applique les correctifs Debian parus depuis. `setuptools` et `wheel` du Python système sont désinstallés (CVE hautes, inutiles). `libgl1` et `libglib2.0-0t64` restent : ultralytics tire `opencv-python` (build Qt), dont `cv2` charge `libGL.so.1`. Scout sous Windows : `--platform linux/amd64` pour une image du registre (`registry://...`), `local://` pour une image construite.
 - Gortex suit le dépôt : préfixer les chemins par `Defect-Inspector/` (plusieurs dépôts suivis ont un `README.md`). Il signale à tort `_lifespan` comme code mort et les routes comme sans consommateur (appels httpx de `client.py` non reliés).
 
 ## Documentation
