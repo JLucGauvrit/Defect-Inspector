@@ -82,6 +82,7 @@ services:
     container_name: defect-inspector-ui
     environment:
       INSPECTOR_API_URL: http://api:8000
+      INSPECTOR_WEIGHTS_REPO: ${INSPECTOR_WEIGHTS_REPO:-Jihlrook/defect-inspector-weights}
     mem_limit: 1g
     ports:
       - "7860:7860"

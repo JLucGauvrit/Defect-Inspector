@@ -51,6 +51,7 @@ services:
       target: dev
     environment:
       INSPECTOR_API_URL: http://backend:8000
+      INSPECTOR_WEIGHTS_REPO: ${INSPECTOR_WEIGHTS_REPO:-Jihlrook/defect-inspector-weights}
     ports:
       - "127.0.0.1:7860:7860"
     depends_on:
